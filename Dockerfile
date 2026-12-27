@@ -18,5 +18,7 @@ COPY package.json ./
 COPY server/ ./server/
 COPY src/ ./src/
 COPY public/bestiary.json ./public/bestiary.json
+RUN chmod -R a+rX package.json server src public
 USER node
+RUN node --import tsx --input-type=module -e "import './server/app.ts'; import { accessSync } from 'node:fs'; accessSync('dist/index.html'); accessSync('dist/sw.js')"
 CMD ["node","--import","tsx","server/start.ts","--static"]
