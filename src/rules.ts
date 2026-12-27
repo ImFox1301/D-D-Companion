@@ -6,6 +6,21 @@ export const stats = [
   "Мудрость",
   "Харизма",
 ];
+export const priorities: Record<Choices["classId"], number[]> = {
+  fighter: [0, 2],
+  rogue: [1, 3],
+  wizard: [3, 2],
+  cleric: [4, 2],
+};
+export function recommendedOrder(id: Choices["classId"], values: number[]) {
+  const remaining = values.map((_, i) => i);
+  const ranked = [...remaining].sort((a, b) => values[b] - values[a]);
+  const top = priorities[id];
+  const rest = remaining.filter((i) => !ranked.slice(0, 2).includes(i));
+  return remaining.map((i) =>
+    top.includes(i) ? ranked[top.indexOf(i)] : rest.shift()!,
+  );
+}
 export const races = {
   human: { name: "Человек", bonus: [1, 1, 1, 1, 1, 1], portrait: 2 },
   elf: { name: "Высший эльф", bonus: [0, 2, 0, 1, 0, 0], portrait: 1 },

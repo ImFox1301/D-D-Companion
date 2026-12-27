@@ -1,4 +1,4 @@
-import { Options, matches } from "./Catalog";
+import { ItemSearch, Options, matches } from "./Catalog";
 import { mod, signed } from "./rules";
 import { heroAttacks } from "./equipment";
 import { Spellbook } from "./Spellbook";
@@ -422,19 +422,16 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
                   );
                 }}
               >
-                <label>
-                  Каталог
-                  <input
-                    type="search"
-                    placeholder="Поиск по названию"
-                    value={filter}
-                    onChange={(e) => {
-                      const s = e.target.value;
-                      search(s);
-                      choose(room.catalog.find((i) => matches(i, s))?.id ?? "");
-                    }}
-                  />
-                </label>
+                <ItemSearch
+                  label="Каталог"
+                  query={filter}
+                  search={(s) => {
+                    search(s);
+                    choose(room.catalog.find((i) => matches(i, s))?.id ?? "");
+                  }}
+                  items={valid}
+                  pick={choose}
+                />
                 <select
                   name="asset"
                   value={asset}

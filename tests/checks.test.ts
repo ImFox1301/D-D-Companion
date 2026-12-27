@@ -113,6 +113,33 @@ it("проверяет права и броски, показывает част
       tiers: [{ item: "rope", threshold: 10, qty: 2 }],
     };
     await act(a, "save", { spec }, 403);
+    for (const threshold of [0, 21, 1.5])
+      await act(
+        master,
+        "save",
+        {
+          spec: {
+            ...spec,
+            mode: "check",
+            tiers: [{ item: "rope", qty: 1, threshold }],
+          },
+        },
+        400,
+      );
+    const ordered = await act(master, "save", {
+      spec: {
+        ...spec,
+        mode: "check",
+        tiers: [1, 20, 20].map((threshold) => ({
+          item: "rope",
+          qty: 1,
+          threshold,
+        })),
+      },
+    });
+    expect(ordered.challenges[0].tiers.map((t: any) => t.threshold)).toEqual([
+      20, 20, 1,
+    ]);
     await act(master, "save", { spec });
     expect((await run(a, "read")).challenges).toHaveLength(0);
     const second = randomUUID();

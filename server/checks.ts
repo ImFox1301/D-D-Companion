@@ -126,14 +126,15 @@ export async function checkService(
             s.tiers.length <= 40,
         );
         const tiers: Tier[] =
-          s.mode === "check" || s.mode === "story"
+          s.mode === "story"
             ? []
             : s.tiers
                 .map((t) => {
                   check(
                     t &&
                       Number.isInteger(t.threshold) &&
-                      Math.abs(t.threshold) <= 999 &&
+                      t.threshold >= 1 &&
+                      t.threshold <= 20 &&
                       Number.isInteger(t.qty) &&
                       t.qty > 0 &&
                       t.qty <= 999 &&
@@ -141,13 +142,12 @@ export async function checkService(
                     "Укажите порог, предмет и количество",
                   );
                   return {
-                    ...gate.clean(t, id),
                     threshold: t.threshold,
                     item: t.item,
                     qty: t.qty,
                   };
                 })
-                .sort((a, b) => a.threshold - b.threshold);
+                .sort((a, b) => b.threshold - a.threshold);
         check(
           s.mode === "check" || s.mode === "story" || tiers.length,
           "Добавьте находки",
@@ -216,7 +216,6 @@ export async function checkService(
                 item: t.item,
                 qty: t.qty,
                 threshold: 0,
-                ...gate.clean(t, id),
               };
             }),
           };
@@ -445,7 +444,6 @@ export async function checkService(
           c.token = randomUUID();
           const awards: Award[] = [];
           function reward(heroId: string, t: Tier) {
-            if (!gate.ready(t)) return;
             const m = hero(heroId);
             check(
               m && c!.participants.some((p) => p.id === heroId),
@@ -462,7 +460,11 @@ export async function checkService(
                 qty: t.qty,
               });
           }
-          if (c.mode === "group" || (!c.private && c.mode === "individual")) {
+          if (
+            c.mode === "check" ||
+            c.mode === "group" ||
+            (!c.private && c.mode === "individual")
+          ) {
             const first = winner(results);
             for (const t of earned(c.tiers, first.total!)) reward(first.id, t);
           } else if (c.mode === "individual")

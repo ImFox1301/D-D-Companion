@@ -1,4 +1,4 @@
-import { Options, matches } from "./Catalog";
+import { ItemSearch, Options, matches } from "./Catalog";
 import { MonsterEditor, createMonster } from "./MonsterEditor";
 import { dice } from "./dice";
 import { ArtPicker } from "./ItemArt";
@@ -234,24 +234,16 @@ export function Packs({ packs, update }: Props) {
             />
           </label>
           <div className="packBrowser">
-            <label>
-              Состав набора · {list.length}
-              <input
-                type="search"
-                value={query}
-                placeholder="Поиск по названию"
-                onChange={(e) => search(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    if (found.length) {
-                      focus(found[0].index);
-                      search("");
-                    }
-                  }
-                }}
-              />
-            </label>
+            <ItemSearch
+              label={"Состав набора · " + list.length}
+              query={query}
+              search={search}
+              items={found}
+              pick={(id) => {
+                const target = list.find((i) => i.id === id);
+                if (target) focus(target.index);
+              }}
+            />
             <select
               aria-label="Состав набора"
               value={selected?.id ?? ""}
@@ -269,11 +261,7 @@ export function Packs({ packs, update }: Props) {
               )}
               <Options items={found} />
             </select>
-            {query && (
-              <small>
-                {found.length ? "Найдено · " + found.length : "Совпадений нет"}
-              </small>
-            )}
+
             <button type="button" disabled={list.length >= 100} onClick={add}>
               <Plus />
               Добавить предмет или монстра

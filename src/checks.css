@@ -1,3 +1,60 @@
+.itemMatches {
+  display: grid;
+  max-height: min(230px, 32dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #735b9a;
+  border-radius: 10px;
+  background: #1a1725;
+  margin-bottom: 8px;
+  padding: 4px;
+}
+.account .itemMatches button[role="option"] {
+  text-align: left;
+  justify-content: flex-start;
+  background: none;
+  padding: 9px;
+  border: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.account .itemMatches button[role="option"]:hover,
+.account .itemMatches button[aria-selected="true"] {
+  background: #473361;
+}
+.rewardRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 6px 0;
+  padding: 5px 6px 5px 12px;
+  background: #14121d;
+}
+.rewardRow > span,
+.rewardEditor {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rewardRow strong {
+  color: #ffd78d;
+  white-space: nowrap;
+}
+.account .rooms .rewardRow > button {
+  padding: 7px;
+  background: transparent;
+  border: 0;
+  color: #d4beff;
+}
+.account .rooms .rewardRow > button:last-child {
+  color: #ff979f;
+}
+.rewardEditor .row label {
+  min-width: 85px;
+  flex: 1;
+}
 .art {
   padding: 10px 0;
 }
@@ -330,6 +387,26 @@
   border: 1px solid #efcc8d5c;
   border-radius: 10px;
   font-size: 13px;
+}
+.account .rooms .combat .unit .endTurn,
+.account .rooms button.finishTurn {
+  background: #a62d40;
+  color: white;
+  border: 1px solid #ff8394;
+}
+.account .rooms button.finishTurn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+.account .rooms .combat .unit .endTurn:hover,
+.account .rooms button.finishTurn:hover {
+  background: #c6364b;
 }
 .combat .endTurn svg {
   width: 16px;

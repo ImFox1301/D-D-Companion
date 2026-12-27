@@ -67,7 +67,9 @@ describe.sequential("Аккаунты, персонажи и права адми
       { password: "short", confirm: "short" },
       { confirm: "Different12345" },
     ]) {
-      rejected(await request("register", "", { ...profile, login, ...invalid }));
+      rejected(
+        await request("register", "", { ...profile, login, ...invalid }),
+      );
     }
     const res = await register(login);
     const cookie = session(res);
@@ -95,6 +97,10 @@ describe.sequential("Аккаунты, персонажи и права адми
       expect(Number.isInteger(value) && value >= 3 && value <= 18).toBe(true);
     }
     expect(current.remaining).toBe(3);
+    const values = current.choices.order.map((i: number) => current.rolls[i]);
+    expect([values[0], values[2]]).toEqual(
+      [...values].sort((a, b) => b - a).slice(0, 2),
+    );
     expect(success(await draft()).draft).toEqual(current);
     expect(success(await request("me", cookie)).draft).toEqual(current);
     rejected(await request("reroll", other, { revision: current.revision }));
@@ -109,21 +115,34 @@ describe.sequential("Аккаунты, персонажи и права адми
     expect(success(await draft()).draft).toEqual(current);
     const body = { ...character, revision: current.revision };
     rejected(await request("characters", other, body));
-    rejected(await request("characters", cookie, { ...body, order: [0, 0, 1, 2, 3, 4] }));
+    rejected(
+      await request("characters", cookie, {
+        ...body,
+        order: [0, 0, 1, 2, 3, 4],
+      }),
+    );
     const state = success(await request("characters", cookie, body));
     expect(state.draft).toBeNull();
     expect(state.characters).toHaveLength(1);
     rejected(await request("characters", cookie, body));
     expect(success(await request("me", other)).characters).toEqual([]);
-    expect(success(await request("me", cookie)).characters).toEqual(state.characters);
+    expect(success(await request("me", cookie)).characters).toEqual(
+      state.characters,
+    );
   });
 
   it("не допускает более двадцати персонажей на аккаунт", async () => {
     const cookie = session(await register("roster"));
     for (let i = 0; i < 20; i++) {
       const { revision } = success(await request("draft", cookie, {})).draft;
-      const data = { ...character, revision, firstName: "Эрик" + String.fromCharCode(1040 + i) };
-      expect(success(await request("characters", cookie, data)).characters).toHaveLength(i + 1);
+      const data = {
+        ...character,
+        revision,
+        firstName: "Эрик" + String.fromCharCode(1040 + i),
+      };
+      expect(
+        success(await request("characters", cookie, data)).characters,
+      ).toHaveLength(i + 1);
     }
     const next = await request("draft", cookie, {});
     if (next.statusCode === 200) {
@@ -146,7 +165,9 @@ describe.sequential("Аккаунты, персонажи и права адми
     rejected(await request("admin", cookie));
     rejected(await request("admin", cookie, { id, action: "reset" }));
     const initial = success(await request("admin", admin));
-    expect(initial.users).toContainEqual(expect.objectContaining({ id, login }));
+    expect(initial.users).toContainEqual(
+      expect.objectContaining({ id, login }),
+    );
     success(await action("revoke"));
     expect((await request("me", cookie)).statusCode).toBe(401);
     const active = session(await signIn());
@@ -164,6 +185,17 @@ describe.sequential("Аккаунты, персонажи и права адми
     expect((await request("me", restored)).statusCode).toBe(401);
     rejected(await signIn());
     session(await request("login", "", { login, password: replacement }));
+    const before = session(
+      await request("login", "", { login, password: replacement }),
+    );
+    rejected(await request("admin", before, { id, action: "promote" }));
+    success(await action("promote"));
+    rejected(await request("me", before));
+    const promoted = session(
+      await request("login", "", { login, password: replacement }),
+    );
+    success(await request("admin", promoted));
+    rejected(await action("promote"));
     const report = await request("admin", admin);
     expect(success(report).audit.length).toBeGreaterThan(initial.audit.length);
     expect(report.body).not.toContain(token);

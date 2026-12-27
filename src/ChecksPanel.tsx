@@ -1,13 +1,7 @@
+import { Rewards } from "./Rewards";
 import { ItemSelect } from "./Catalog";
 import { amount, spends } from "./checks";
-import {
-  AutoSettings,
-  autoLabel,
-  Gates,
-  Missing,
-  Location,
-  unmet,
-} from "./Gates";
+import { autoLabel, Gates, Missing, Location, unmet } from "./Gates";
 import {
   DraftBattle,
   LiveBattle,
@@ -46,7 +40,6 @@ import {
   partyResult,
   type Challenge,
   type Spec,
-  type Tier,
   earned,
   winner,
 } from "./checks";
@@ -78,8 +71,8 @@ const defaults: Spec = {
 const modes = {
   story: "Сюжетный выбор",
   check: "Проверка",
-  group: "Поиск · общая добыча",
-  individual: "Поиск · каждому",
+  group: "Проверка",
+  individual: "Проверка",
 };
 function Editor({
   room,
@@ -118,7 +111,7 @@ function Editor({
           consumable:
             draft.consumable ??
             !!(draft.success?.consume || draft.failure?.consume),
-          mode: draft.mode === "individual" ? "group" : draft.mode,
+          mode: draft.mode === "story" ? "story" : "check",
         }
       : { ...defaults, location: place },
   );
@@ -128,8 +121,6 @@ function Editor({
     mark(true);
     update({ ...s, ...v });
   }
-  const tier = (index: number, v: Partial<Tier>) =>
-    patch({ tiers: s.tiers.map((t, i) => (i === index ? { ...t, ...v } : t)) });
   if (battle)
     return (
       <Builder
@@ -179,10 +170,10 @@ function Editor({
           >
             {!draft && <option value="battle">Бой</option>}
             {Object.entries(modes)
-              .filter(([v]) => v !== "individual")
+              .filter(([v]) => v !== "individual" && v !== "group")
               .map(([v, n]) => (
                 <option key={v} value={v}>
-                  {v === "group" ? "Поиск" : n}
+                  {n}
                 </option>
               ))}
           </select>
@@ -214,6 +205,7 @@ function Editor({
         </label>
         <Gates
           auto={s.auto}
+          toggle={(auto) => patch({ auto })}
           room={room}
           id={id}
           value={s}
@@ -227,7 +219,7 @@ function Editor({
                 success: s.success && { ...s.success, consume: undefined },
                 failure: s.failure && { ...s.failure, consume: undefined },
               });
-            else patch(v);
+            else patch(v.after === "" ? { ...v, auto: false } : v);
           }}
         >
           {s.mode !== "story" && s.requires && (
@@ -290,13 +282,7 @@ function Editor({
             />
           )}
         </Gates>
-        <AutoSettings
-          room={room}
-          value={s}
-          enabled={!!s.auto}
-          toggle={(auto) => patch({ auto })}
-          change={patch}
-        />
+
         {s.mode === "story" ? (
           <label>
             Варианты решения · по одному в строке
@@ -382,11 +368,6 @@ function Editor({
                   : "Перед запуском выберите одного героя по решению за столом."}
                 Остальные увидят проверку.
               </p>
-            ) : s.mode === "group" ? (
-              <p>
-                Вся добыча достанется герою с лучшим итогом. При равенстве
-                выигрывает первый записанный бросок.
-              </p>
             ) : (
               <p>
                 Все активные герои на момент запуска. Для сюжетных условий
@@ -394,90 +375,19 @@ function Editor({
               </p>
             )}
 
-            {s.mode !== "check" && (
-              <>
-                <h3>Находки</h3>
-                <p>
-                  Пороги складываются.{" "}
-                  {s.mode === "group"
-                    ? "Лучший результат открывает один набор на группу."
-                    : "Каждый получает находки за свой результат."}
-                </p>
-                {s.tiers.map((t, i) => (
-                  <div key={i}>
-                    <div className="tier">
-                      <label>
-                        Порог
-                        <input
-                          type="number"
-                          name="threshold"
-                          required
-                          min={-999}
-                          max={999}
-                          value={t.threshold}
-                          onChange={(e) =>
-                            tier(i, { threshold: Number(e.target.value) })
-                          }
-                        />
-                      </label>
-                      <ItemSelect
-                        catalog={room.catalog}
-                        name="reward"
-                        value={t.item}
-                        onChange={(item) => tier(i, { item })}
-                      />
-                      <label>
-                        Кол-во
-                        <input
-                          type="number"
-                          min={1}
-                          max={999}
-                          required
-                          value={t.qty}
-                          onChange={(e) =>
-                            tier(i, { qty: Number(e.target.value) })
-                          }
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        aria-label="Убрать находку"
-                        onClick={() =>
-                          patch({ tiers: s.tiers.filter((_, k) => i !== k) })
-                        }
-                      >
-                        <Trash2 />
-                      </button>
-                    </div>
-                    <Gates
-                      label="Условия выдачи"
-                      room={room}
-                      id={id}
-                      value={t}
-                      change={(v) => tier(i, v)}
-                    />
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={() =>
-                    patch({
-                      tiers: [
-                        ...s.tiers,
-                        {
-                          threshold: (s.tiers.at(-1)?.threshold ?? 5) + 5,
-                          item: "rope",
-                          qty: 1,
-                        },
-                      ],
-                    })
-                  }
-                >
-                  <Plus />
-                  Добавить находку
-                </button>
-              </>
-            )}
+            <details className="gates">
+              <summary>Предметы · {s.tiers.length}</summary>
+              <p>
+                Герой с лучшим итогом получает все предметы с достигнутых
+                порогов. При равенстве выигрывает первый записанный бросок.
+              </p>
+              <Rewards
+                catalog={room.catalog}
+                items={s.tiers}
+                change={(tiers) => patch({ tiers })}
+                thresholds
+              />
+            </details>
             {(["success", "failure"] as const).map((key) => {
               const branch = s[key] ?? { text: "", hp: 0, items: [] };
               const update = (v: Partial<typeof branch>) =>
@@ -489,8 +399,8 @@ function Editor({
                   </summary>
                   <p>
                     Укажите сложность проверки. Текст и изменение ОЗ применяются
-                    к каждому герою с этим исходом. При поиске предметы получает
-                    только победитель.
+                    к каждому герою с этим исходом. Предметы выдаются каждому
+                    герою с этим исходом.
                   </p>
                   <label className="pack-check">
                     <input
@@ -536,65 +446,11 @@ function Editor({
                       onChange={(e) => update({ hp: Number(e.target.value) })}
                     />
                   </label>
-                  {branch.items.map((t, i) => {
-                    const set = (v: Partial<Tier>) =>
-                      update({
-                        items: branch.items.map((x, j) =>
-                          i === j ? { ...x, ...v } : x,
-                        ),
-                      });
-                    return (
-                      <div key={i}>
-                        <ItemSelect
-                          catalog={room.catalog}
-                          value={t.item}
-                          onChange={(item) => set({ item })}
-                        />
-                        <label>
-                          Количество
-                          <input
-                            type="number"
-                            min={1}
-                            max={999}
-                            value={t.qty}
-                            onChange={(e) =>
-                              set({ qty: Number(e.target.value) })
-                            }
-                          />
-                        </label>
-                        <Gates
-                          label="Условия выдачи"
-                          room={room}
-                          id={id}
-                          value={t}
-                          change={set}
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            update({
-                              items: branch.items.filter((_, k) => k !== i),
-                            })
-                          }
-                        >
-                          Убрать предмет
-                        </button>
-                      </div>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      update({
-                        items: [
-                          ...branch.items,
-                          { item: "rope", qty: 1, threshold: 0 },
-                        ],
-                      })
-                    }
-                  >
-                    Добавить предмет
-                  </button>
+                  <Rewards
+                    catalog={room.catalog}
+                    items={branch.items}
+                    change={(items) => update({ items })}
+                  />
                 </details>
               );
             })}
@@ -963,10 +819,10 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
           )}
           {master && live && (
             <>
-              {c.mode !== "check" && (
+              {!!c.tiers.length && (
                 <>
                   <details className="partySelect">
-                    <summary>Пороги поиска · {c.tiers.length}</summary>
+                    <summary>Пороги выдачи · {c.tiers.length}</summary>
                     {c.tiers.map((t, i) => (
                       <p key={i}>
                         {t.threshold}+ ·{" "}
@@ -977,7 +833,7 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                   </details>
                 </>
               )}
-              {c.mode === "group" && loot.length > 0 && (
+              {loot.length > 0 && (
                 <p>
                   Общая добыча · {winner(scores).name} · {best}
                 </p>
@@ -1008,7 +864,7 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                 >
                   {repeats
                     ? "Подтвердить попытку"
-                    : c.mode === "check"
+                    : !c.tiers.length
                       ? "Завершить проверку"
                       : "Завершить и выдать находки"}
                 </button>
@@ -1018,26 +874,24 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
               )}
             </>
           )}
-          {c.phase === "done" &&
-            (c.mode !== "check" || c.awards.length > 0) && (
-              <>
-                <h3>
-                  <Gift /> Находки
-                </h3>
-                {!c.awards.length && <p>Ничего не найдено</p>}
-                {c.awards.map((a) => {
-                  const i = room.catalog.find((v) => v.id === a.item)!;
-                  return (
-                    <div className="row" key={a.heroId + a.item}>
-                      <Icon item={i} />
-                      {
-                        c.participants.find((p) => p.id === a.heroId)?.name
-                      } · {i.name} × {a.qty}
-                    </div>
-                  );
-                })}
-              </>
-            )}
+          {c.phase === "done" && c.awards.length > 0 && (
+            <>
+              <h3>
+                <Gift /> Находки
+              </h3>
+              {!c.awards.length && <p>Ничего не найдено</p>}
+              {c.awards.map((a) => {
+                const i = room.catalog.find((v) => v.id === a.item)!;
+                return (
+                  <div className="row" key={a.heroId + a.item}>
+                    <Icon item={i} />
+                    {c.participants.find((p) => p.id === a.heroId)?.name} ·{" "}
+                    {i.name} × {a.qty}
+                  </div>
+                );
+              })}
+            </>
+          )}
           {c.phase === "done" && c.result && (
             <p>Итог партии · {c.result === "success" ? "Успех" : "Провал"}</p>
           )}
@@ -1171,7 +1025,7 @@ function Prepared({
           }
         >
           <Play />
-          {c.mode === "story" ? "Начать выбор" : "Начать проверку"}
+          {c.mode === "story" ? "Начать выбор" : "Начать"}
         </button>
         <button onClick={edit}>Изменить</button>
         <button onClick={() => send("check", { op: "cancel", id: c.id })}>
@@ -1192,11 +1046,7 @@ function isOpen(e: Scene) {
 function sceneType(e: Scene) {
   if ("fighters" in e) return ["Бой", Swords, "fight"] as const;
   if (e.mode === "story") return ["Выбор", Waypoints, "choice"] as const;
-  return [
-    e.mode === "check" ? "Проверка" : "Поиск",
-    e.mode === "check" ? Dices : Search,
-    e.mode === "check" ? "test" : "find",
-  ] as const;
+  return ["Проверка", Dices, "test"] as const;
 }
 function placesOf(events: Scene[]) {
   const map = new Map<

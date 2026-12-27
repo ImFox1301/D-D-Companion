@@ -190,7 +190,10 @@ test("Локации объединяют бои и проверки, поряд
     const forest = master.locator('[data-place="лес"]');
     await expect(forest.locator(".scene")).toHaveCount(3);
     await expect(
-      forest.getByRole("button", { name: "Начать бой" }),
+      forest
+        .locator(".scene")
+        .filter({ hasText: "Стая у ручья" })
+        .getByRole("button", { name: "Начать" }),
     ).toBeDisabled();
     await forest.getByRole("button", { name: "Порядок" }).click();
     const names = forest.locator("h3:visible");
@@ -381,16 +384,33 @@ test("Карточка участника и поиск с разными кос
     await button(master, "События").click();
     await field(master, "title").fill("Тайник");
     await field(master, "formula").fill("2к6+1к4+4");
-    await field(master, "mode").selectOption("group");
+    await expect(
+      field(master, "mode").locator('option[value="group"]'),
+    ).toHaveCount(0);
     await field(master, "dc").fill("10");
     await master.getByText("При успехе", { exact: true }).click();
     await master
       .getByLabel("Текст после попытки")
       .first()
       .fill("Тайный ход открыт");
-    await button(master, "Добавить находку").click();
+    await master
+      .locator("summary")
+      .filter({ hasText: "Предметы · 0" })
+      .first()
+      .click();
+    const rewards = master.locator(".rewards").first();
+    await rewards.getByText("Добавить предмет").click();
+    await rewards.getByText("Готово").click();
+    await rewards.getByText("Добавить предмет").click();
+    await rewards.getByLabel("Порог нахождения").fill("20");
+    await rewards.getByText("Готово").click();
+    await expect(rewards.locator("strong")).toHaveText(["≥ 20", "≥ 10"]);
+    await rewards
+      .getByRole("button", { name: /Удалить/ })
+      .first()
+      .click();
     await button(master, "Сохранить черновик").click();
-    await button(master, "Начать проверку").click();
+    await button(master, "Начать").click();
     await button(player, /Идёт проверка/).click();
     await field(master, "dice").nth(0).fill("12");
     await field(master, "dice").nth(1).fill("4");
@@ -473,10 +493,9 @@ test("Бестиарий, бой, очередь и отдых", async ({ page: 
     await button(master, "Изменить бой").click();
     await master.getByText("Условия запуска", { exact: true }).click();
     await master.getByLabel("Завершённое событие").selectOption(source);
+    await master.getByLabel("Исход события").selectOption({ label: "Провал" });
     await master.getByLabel(/Начать бой автоматически/).check();
-    await master
-      .getByLabel(/Результат проверки «Выследить волков»/)
-      .selectOption({ label: "Провалено" });
+    await expect(master.getByLabel("Исход события")).toHaveValue("failure");
     await master.getByPlaceholder("Засада на мосту").fill("Охота");
     await button(master, "Сохранить изменения").click();
     await expect(master.getByRole("heading", { name: "Охота" })).toBeVisible();
@@ -673,8 +692,13 @@ test("Повторная попытка взлома, расход набора 
     await button(master, "Частная").click();
     await field(master, "dc").fill("15");
     await master.getByText("Условия запуска", { exact: true }).click();
-    await master.getByLabel("Поиск · Предмет у активного героя").fill("взлом");
-    await field(master, "requires").first().selectOption("burglar");
+    const search = master.getByLabel("Поиск · Предмет у активного героя");
+    await search.focus();
+    const options = master.locator(".itemMatches button");
+    expect(await options.count()).toBeGreaterThan(5);
+    await search.fill("взлом");
+    await options.filter({ hasText: "Набор взломщика" }).first().click();
+    await expect(field(master, "requires").first()).toHaveValue("burglar");
     const consumable = master.getByLabel("Расходуемый", { exact: true });
     await expect(consumable).not.toBeChecked();
     await consumable.check();
@@ -690,7 +714,7 @@ test("Повторная попытка взлома, расход набора 
     await button(master, "Сохранить черновик").click();
     const select = master.getByLabel("Кто проходит проверку?");
     await expect(select).toHaveValue("");
-    await button(master, "Начать проверку").click();
+    await button(master, "Начать").click();
     await button(player, /Идёт проверка/).click();
     await expect(player.getByText(/Ждём, пока у героя/)).toBeVisible();
     await expect(button(master, "Записать бросок")).toHaveCount(0);
@@ -735,7 +759,7 @@ test("Повторная попытка взлома, расход набора 
     await button(master, "Отменить событие").click();
     await button(master, "Вернуть в планы").click();
     await select.selectOption(hero.id);
-    await button(master, "Начать проверку").click();
+    await button(master, "Начать").click();
     await expect(button(master, "Записать бросок")).toBeVisible();
     await button(master, "Отменить событие").click();
     await button(master, "Удалить навсегда").click();
@@ -767,7 +791,7 @@ test("Бросок игрока с преимуществом, атака в б�
     await button(master, "События").click();
     await field(master, "title").fill("Отыскать следы");
     await button(master, "Сохранить черновик").click();
-    await button(master, "Начать проверку").click();
+    await button(master, "Начать").click();
     await master.getByLabel("С преимуществом", { exact: true }).click();
     await expect(
       master.getByLabel("С преимуществом", { exact: true }),

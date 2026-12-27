@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { kinds, type Item } from "./equipment";
 type Option = {
   id: string;
@@ -27,6 +27,115 @@ export function Options({ items }: { items: Option[] }) {
     ) : null;
   });
 }
+export function ItemSearch({
+  label,
+  items,
+  query,
+  search,
+  pick,
+}: {
+  label: string;
+  items: Option[];
+  query: string;
+  search: (q: string) => void;
+  pick: (id: string) => void;
+}) {
+  const [open, show] = useState(false),
+    [active, mark] = useState(-1);
+  const id = useId();
+  const list = [...items].sort((a, b) =>
+    a.name.localeCompare(b.name, "ru", { numeric: true }),
+  );
+  function select(item: Option) {
+    search("");
+    pick(item.id);
+    show(false);
+    mark(-1);
+  }
+  return (
+    <div className="itemSearch">
+      <label>
+        {label}
+        <input
+          type="search"
+          aria-label={"Поиск · " + label}
+          aria-controls={id}
+          aria-expanded={open}
+          aria-activedescendant={open && list[active] ? id + active : undefined}
+          role="combobox"
+          aria-autocomplete="list"
+          placeholder="Поиск по названию"
+          value={query}
+          onFocus={() => show(true)}
+          onClick={() => show(true)}
+          onBlur={() => {
+            show(false);
+            mark(-1);
+          }}
+          onChange={(e) => {
+            search(e.target.value);
+            show(true);
+            mark(-1);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && open) {
+              e.preventDefault();
+              e.stopPropagation();
+              show(false);
+            }
+            if (e.key === "Enter") {
+              e.preventDefault();
+              const choice = list[active] ?? list[0];
+              if (open && choice) select(choice);
+            }
+            if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+              e.preventDefault();
+              show(true);
+              const index = Math.max(
+                0,
+                Math.min(
+                  list.length - 1,
+                  active + (e.key === "ArrowDown" ? 1 : -1),
+                ),
+              );
+              mark(index);
+              requestAnimationFrame(() =>
+                document
+                  .getElementById(id + index)
+                  ?.scrollIntoView({ block: "nearest" }),
+              );
+            }
+          }}
+        />
+      </label>
+      {open && (
+        <div
+          id={id}
+          className="itemMatches"
+          role="listbox"
+          aria-label={label}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          {list.map((i, n) => (
+            <button
+              id={id + n}
+              tabIndex={-1}
+              type="button"
+              role="option"
+              key={i.id}
+              aria-selected={n === active}
+              onClick={() => select(i)}
+            >
+              {i.name}
+              {i.source ? " · " + i.source : ""}
+            </button>
+          ))}
+          {!list.length && <small>Совпадений нет</small>}
+        </div>
+      )}
+    </div>
+  );
+}
 export function ItemSelect({
   catalog,
   value,
@@ -47,25 +156,13 @@ export function ItemSelect({
   const selected = catalog.find((i) => i.id === value);
   return (
     <div className="catalogPicker">
-      <label>
-        {label}
-        <input
-          type="search"
-          aria-label={"Поиск · " + label}
-          value={query}
-          onChange={(e) => search(e.target.value)}
-          placeholder="Поиск по названию"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              if (found.length === 1) {
-                onChange(found[0].id);
-                search("");
-              }
-            }
-          }}
-        />
-      </label>
+      <ItemSearch
+        label={label}
+        query={query}
+        search={search}
+        items={found}
+        pick={onChange}
+      />
       <select
         name={name}
         aria-label={label}
@@ -82,11 +179,6 @@ export function ItemSelect({
         )}
         <Options items={found} />
       </select>
-      {query && (
-        <small>
-          {found.length ? "Найдено · " + found.length : "Совпадений нет"}
-        </small>
-      )}
     </div>
   );
 }

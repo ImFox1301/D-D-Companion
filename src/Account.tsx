@@ -21,6 +21,8 @@ import {
   mod,
   signed,
   stats,
+  priorities,
+  recommendedOrder,
   classes,
   races,
   type Choices,
@@ -44,6 +46,7 @@ function Brand() {
 import { DemoLink, Portrait, Summary } from "./Sheet";
 const actions: Record<string, string> = {
   owner: "Регистрация владельца",
+  promote: "Назначить администратором",
   block: "Заблокировать",
   unblock: "Разблокировать",
   reset: "Сбросить пароль",
@@ -94,30 +97,37 @@ function Admin({ run }: { run: Run }) {
             {u.admin ? "Администратор" : u.blocked ? "Заблокирован" : "Игрок"}
             {!u.admin && (
               <div className="row">
-                {(u.blocked ? ["unblock"] : ["block", "revoke", "reset"]).map(
-                  (a) => (
-                    <button
-                      key={a}
-                      onClick={() => {
-                        if (!confirm(actions[a] + " · " + u.login + "?"))
-                          return;
-                        run(async () => {
-                          show("");
-                          mark(false);
-                          const result = await api<{ token?: string }>(
-                            "admin",
-                            { id: u.id, action: a },
-                          );
-                          if (result.token)
-                            show(location.origin + "/#reset=" + result.token);
-                          await refresh();
+                {(u.blocked
+                  ? ["unblock"]
+                  : ["block", "revoke", "reset", "promote"]
+                ).map((a) => (
+                  <button
+                    key={a}
+                    onClick={() => {
+                      if (
+                        !confirm(
+                          a === "promote"
+                            ? `Выдать ${u.login} полные права администратора? Пользователю потребуется войти заново.`
+                            : actions[a] + " · " + u.login + "?",
+                        )
+                      )
+                        return;
+                      run(async () => {
+                        show("");
+                        mark(false);
+                        const result = await api<{ token?: string }>("admin", {
+                          id: u.id,
+                          action: a,
                         });
-                      }}
-                    >
-                      {actions[a]}
-                    </button>
-                  ),
-                )}
+                        if (result.token)
+                          show(location.origin + "/#reset=" + result.token);
+                        await refresh();
+                      });
+                    }}
+                  >
+                    {actions[a]}
+                  </button>
+                ))}
               </div>
             )}
           </div>
@@ -146,6 +156,35 @@ function Wizard({
 }) {
   const [c, change] = useState(draft.choices),
     [step, next] = useState(0);
+  const [hint, showHint] = useState<number | null>(null);
+  useEffect(() => {
+    if (hint === null) return;
+    const close = (e: Event) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest('.statHelp[aria-expanded="true"]') &&
+        (e.type === "pointerdown" ||
+          e.type === "click" ||
+          (e instanceof KeyboardEvent && (e.key === "Enter" || e.key === " ")))
+      )
+        return;
+      showHint(null);
+    };
+    const events = [
+      "pointerdown",
+      "keydown",
+      "focusin",
+      "scroll",
+      "resize",
+      "blur",
+      "input",
+      "wheel",
+      "click",
+    ];
+    events.forEach((event) => window.addEventListener(event, close, true));
+    return () =>
+      events.forEach((event) => window.removeEventListener(event, close, true));
+  }, [hint]);
   const hero = sheet(c, draft.rolls),
     role = classes[c.classId],
     race = races[c.race];
@@ -260,7 +299,16 @@ function Wizard({
                   key={k}
                   type="button"
                   aria-pressed={c.classId === k}
-                  onClick={() => set({ classId: k, kit: 0 })}
+                  onClick={() =>
+                    set({
+                      classId: k,
+                      kit: 0,
+                      order:
+                        c.classId === k
+                          ? c.order
+                          : recommendedOrder(k, draft.rolls),
+                    })
+                  }
                 >
                   {classes[k].name}
                 </button>
@@ -285,6 +333,7 @@ function Wizard({
                       revision: revision.current,
                     });
                     revision.current = result.draft!.revision;
+                    change(result.draft!.choices);
                     update(result);
                   })
                 }
@@ -294,10 +343,47 @@ function Wizard({
               </button>
               Осталось <b data-testid="rerolls">{draft.remaining}</b> из 3
             </div>
+            <small>
+              Золотым выделены основные характеристики класса. Лучшие два броска
+              назначаются автоматически.
+            </small>
             <div className="attributes" key={draft.remaining}>
               {stats.map((s, i) => (
-                <label key={s}>
-                  {s}
+                <div
+                  key={s}
+                  className={
+                    priorities[c.classId].includes(i)
+                      ? "attribute primaryStat"
+                      : "attribute"
+                  }
+                >
+                  <span>
+                    {s}{" "}
+                    <button
+                      type="button"
+                      className="statHelp"
+                      aria-label={"О характеристике " + s}
+                      aria-expanded={hint === i}
+                      aria-describedby={hint === i ? "statHint" : undefined}
+                      onClick={() => showHint(hint === i ? null : i)}
+                    >
+                      ?
+                    </button>
+                    {hint === i && (
+                      <span role="tooltip" id="statHint">
+                        {
+                          [
+                            "Атлетика, переносимый вес, атаки и урон большинством видов оружия ближнего боя.",
+                            "Инициатива, скрытность, акробатика, класс доспеха и атаки дальнобойным оружием.",
+                            "Максимум здоровья и спасброски для поддержания концентрации на заклинаниях.",
+                            "Магия волшебника, расследование, история и другие проверки знаний.",
+                            "Магия жреца, внимательность, проницательность, медицина и выживание.",
+                            "Убеждение, обман, запугивание и выступления.",
+                          ][i]
+                        }
+                      </span>
+                    )}
+                  </span>
                   <select
                     aria-label={s}
                     value={c.order[i]}
@@ -319,7 +405,7 @@ function Wizard({
                     +{race.bonus[i]} = <b>{hero.values[i]}</b> (
                     {signed(mod(hero.values[i]))})
                   </span>
-                </label>
+                </div>
               ))}
             </div>
           </>

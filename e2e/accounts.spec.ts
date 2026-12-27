@@ -60,6 +60,15 @@ test("Игрок регистрируется, создаёт героя и на
   await expect(remaining).toHaveText("3");
   await button(page, /Перебросить/).click();
   await expect(remaining).toHaveText("2");
+  await expect(page.locator(".primaryStat")).toHaveCount(2);
+  await button(page, "О характеристике Сила").click();
+  await expect(page.getByRole("tooltip")).toContainText("Атлетика");
+  await button(page, "О характеристике Сила").click();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await button(page, "О характеристике Мудрость").click();
+  await expect(page.getByRole("tooltip")).toContainText("внимательность");
+  await remaining.click();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   await capture(page, "attributes");
   await page.reload();
   await button(page, "Продолжить создание").click();
@@ -175,6 +184,11 @@ test("Администратор находит и блокирует зарег
     await login(page, username, playerPassword);
     await expect(page.getByRole("alert")).toBeVisible();
     await expect(button(page, "Создать персонажа")).toHaveCount(0);
+    admin.once("dialog", (dialog) => dialog.accept());
+    await button(admin, "Разблокировать").click();
+    admin.once("dialog", (dialog) => dialog.accept());
+    await button(admin, "Назначить администратором").click();
+    await expect(button(admin, "Назначить администратором")).toHaveCount(0);
   } finally {
     await admin.close();
   }

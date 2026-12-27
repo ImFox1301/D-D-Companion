@@ -301,7 +301,11 @@ export function Rooms({
     document.addEventListener("visibilitychange", onVisibility);
     let retries = 0;
     const timer = setInterval(() => {
-      if (!current.current || !socket.connected || ++retries % 3 === 0) sync();
+      if (
+        !document.hidden &&
+        (!current.current || !socket.connected || ++retries % 3 === 0)
+      )
+        sync();
     }, 10000);
     void refresh();
     return () => {

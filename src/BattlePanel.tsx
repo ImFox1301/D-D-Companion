@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { Dices, SkipForward, Undo2 } from "lucide-react";
+import { Play, Dices, SkipForward, Undo2 } from "lucide-react";
 import { Icon } from "./ItemArt";
 import { spellbook, spellStats } from "./magic";
 import { advantage } from "./battle";
@@ -8,14 +8,7 @@ import { Swords, BookOpen, Plus, Minus, X } from "lucide-react";
 import { type Room, fullName } from "./rooms";
 import type { Gate, Spec } from "./checks";
 import { type Battle, type Monster, canAttack, state } from "./battle";
-import {
-  Gates,
-  Missing,
-  Location,
-  unmet,
-  AutoSettings,
-  autoLabel,
-} from "./Gates";
+import { Gates, Missing, Location, unmet, autoLabel } from "./Gates";
 import { DiceFields, sums } from "./DiceFields";
 import { signed, stats } from "./rules";
 import { Effect } from "./Effect";
@@ -159,7 +152,7 @@ export function Builder({
             onChange={(e) => switchMode?.(e.target.value as Spec["mode"])}
           >
             <option value="check">Проверка</option>
-            <option value="group">Поиск</option>
+
             <option value="story">Сюжетный выбор</option>
             <option value="battle">Бой</option>
           </select>
@@ -379,16 +372,13 @@ export function Builder({
             room={room}
             id={b?.id ?? ""}
             value={gate}
-            change={(v) => change({ ...gate, ...v })}
-            auto={auto}
-          />
-          <AutoSettings
             battle
-            room={room}
-            value={gate}
-            enabled={auto}
             toggle={automatic}
-            change={(v) => change({ ...gate, ...v })}
+            change={(v) => {
+              if (v.after === "") automatic(false);
+              change({ ...gate, ...v });
+            }}
+            auto={auto}
           />
         </>
       )}
@@ -528,7 +518,8 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
             })
           }
         >
-          Начать бой
+          <Play />
+          Начать
         </button>
         {b.announced ? (
           <button
@@ -546,7 +537,7 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
             send("battle", { op: "cancel", id: b.id, revision: b.revision })
           }
         >
-          Убрать бой
+          Отменить
         </button>
       </div>
     </div>
@@ -1174,7 +1165,9 @@ function Turn({ room, b, uid, send, book }: Playing) {
         </>
       )}
       {mine && !!actor.hp && !b.pending && (
-        <button onClick={() => run("end")}>Завершить ход</button>
+        <button className="finishTurn" onClick={() => run("end")}>
+          Завершить ход
+        </button>
       )}
     </>
   );

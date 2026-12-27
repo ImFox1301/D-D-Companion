@@ -7,6 +7,8 @@ export function Gates({
   value,
   change,
   auto,
+  toggle,
+  battle,
   children,
   label = "Условия запуска",
 }: {
@@ -15,6 +17,8 @@ export function Gates({
   value: Gate;
   change: (g: Gate) => void;
   auto?: boolean;
+  toggle: (checked: boolean) => void;
+  battle?: boolean;
   children?: React.ReactNode;
   label?: string;
 }) {
@@ -43,7 +47,24 @@ export function Gates({
           ))}
         </select>
       </label>
-      {source && (source.mode === "story" || (!auto && source.dc !== null)) && (
+      {value.after && (
+        <label className="pack-check">
+          <input
+            type="checkbox"
+            checked={!!auto}
+            onChange={(e) => toggle(e.target.checked)}
+          />
+          {battle
+            ? "Начать бой автоматически после события"
+            : "Начать автоматически после события"}
+        </label>
+      )}
+      {source?.mode !== "story" && source?.dc === null && (
+        <small>
+          Для выбора исхода задайте сложность проверки «{source.title}».
+        </small>
+      )}
+      {source && (source.mode === "story" || source.dc !== null) && (
         <label>
           Исход события
           <select
@@ -94,63 +115,6 @@ export function autoLabel(outcome?: string) {
     : outcome === "failure"
       ? "Провалено"
       : outcome || "Любой исход";
-}
-export function AutoSettings({
-  battle,
-  room,
-  value,
-  enabled,
-  toggle,
-  change,
-}: {
-  battle?: boolean;
-  room: Room;
-  value: Gate;
-  enabled: boolean;
-  toggle: (v: boolean) => void;
-  change: (v: Gate) => void;
-}) {
-  const source = room.challenges.find((c) => c.id === value.after);
-  return (
-    <div className="autoSettings">
-      <label className="pack-check">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) => toggle(e.target.checked)}
-        />
-        {battle
-          ? "Начать бой автоматически после события"
-          : "Начать автоматически после события"}
-      </label>
-      {enabled &&
-        (!value.after ? (
-          <small>Выберите предшествующее событие в условиях запуска.</small>
-        ) : (
-          source &&
-          source.mode !== "story" &&
-          (source.dc === null ? (
-            <small>
-              Для выбора исхода задайте сложность проверки «{source.title}».
-            </small>
-          ) : (
-            <label>
-              Результат проверки «{source.title}»
-              <select
-                value={value.outcome ?? ""}
-                onChange={(e) => change({ outcome: e.target.value })}
-              >
-                {["", "success", "failure"].map((k) => (
-                  <option key={k} value={k}>
-                    {autoLabel(k)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))
-        ))}
-    </div>
-  );
 }
 export function unmet(room: Room, value: Gate) {
   const after = [...room.challenges, ...room.battles].find(

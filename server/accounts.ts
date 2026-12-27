@@ -14,6 +14,7 @@ import {
   classes,
   sheet,
   initial,
+  recommendedOrder,
   type Choices,
   type Draft,
 } from "../src/rules.js";
@@ -277,7 +278,7 @@ export async function accounts(
         };
       requireValue(
         typeof b.id === "string" &&
-          ["block", "unblock", "revoke", "reset"].includes(b.action),
+          ["block", "unblock", "revoke", "reset", "promote"].includes(b.action),
       );
       const [target] = await q(
         "SELECT login,blocked FROM accounts WHERE id::text=$1 AND NOT admin FOR UPDATE",
@@ -293,7 +294,13 @@ export async function accounts(
           [digest(token), b.id],
         );
       } else {
-        if (b.action !== "revoke")
+        if (b.action === "promote") {
+          requireValue(!target.blocked, "Сначала разблокируйте пользователя");
+          await q(
+            "UPDATE accounts SET admin=true,reset_hash=NULL,expires=NULL WHERE id=$1",
+            [b.id],
+          );
+        } else if (b.action !== "revoke")
           await q(
             "UPDATE accounts SET blocked=$1,reset_hash=NULL WHERE id=$2",
             [b.action === "block", b.id],
@@ -320,14 +327,20 @@ export async function accounts(
         "Достигнут лимит в 20 персонажей",
         409,
       );
-      if (path === "draft")
-        draft ??= {
-          revision: randomUUID(),
-          rolls: rolls(),
-          remaining: 3,
-          choices: initial,
-        };
-      else {
+      if (path === "draft") {
+        if (!draft) {
+          const values = rolls();
+          draft = {
+            revision: randomUUID(),
+            rolls: values,
+            remaining: 3,
+            choices: {
+              ...initial,
+              order: recommendedOrder(initial.classId, values),
+            },
+          };
+        }
+      } else {
         requireValue(
           draft && draft.revision === b.revision,
           "Черновик изменён. Обновите страницу.",
@@ -335,10 +348,15 @@ export async function accounts(
         );
         if (path === "reroll") {
           requireValue(draft.remaining > 0, "Перебросы закончились", 409);
+          const values = rolls();
           draft = {
             ...draft,
+            choices: {
+              ...draft.choices,
+              order: recommendedOrder(draft.choices.classId, values),
+            },
             revision: randomUUID(),
-            rolls: rolls(),
+            rolls: values,
             remaining: draft.remaining - 1,
           };
         } else if (path === "save") {
