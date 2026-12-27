@@ -7,16 +7,14 @@ export function Rewards({
   items,
   catalog,
   change,
-  thresholds = false,
 }: {
   items: Tier[];
   catalog: Item[];
   change: (items: Tier[]) => void;
-  thresholds?: boolean;
 }) {
   const [edit, open] = useState(-1);
   const rows = items.map((t, i) => ({ t, i }));
-  if (thresholds) rows.sort((a, b) => b.t.threshold - a.t.threshold);
+  rows.sort((a, b) => b.t.threshold - a.t.threshold);
   return (
     <div className="rewards">
       {rows.map(({ t, i }) => {
@@ -28,10 +26,9 @@ export function Rewards({
           t.qty >= 1 &&
           t.qty <= 999 &&
           Number.isInteger(t.qty) &&
-          (!thresholds ||
-            (t.threshold >= 1 &&
-              t.threshold <= 20 &&
-              Number.isInteger(t.threshold)));
+          t.threshold >= 1 &&
+          t.threshold <= 20 &&
+          Number.isInteger(t.threshold);
         return (
           <div key={i} className="rewardRow">
             {edit === i ? (
@@ -54,21 +51,19 @@ export function Rewards({
                       onChange={(e) => set({ qty: Number(e.target.value) })}
                     />
                   </label>
-                  {thresholds && (
-                    <label>
-                      Порог нахождения
-                      <input
-                        required
-                        type="number"
-                        min={1}
-                        max={20}
-                        value={t.threshold || ""}
-                        onChange={(e) =>
-                          set({ threshold: Number(e.target.value) })
-                        }
-                      />
-                    </label>
-                  )}
+                  <label>
+                    Порог нахождения
+                    <input
+                      required
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={t.threshold || ""}
+                      onChange={(e) =>
+                        set({ threshold: Number(e.target.value) })
+                      }
+                    />
+                  </label>
                   <button
                     type="button"
                     disabled={!valid}
@@ -84,7 +79,7 @@ export function Rewards({
                 <span>
                   {name} × {t.qty}
                 </span>
-                {thresholds && <strong>≥ {t.threshold}</strong>}
+                <strong>≥ {t.threshold}</strong>
                 <button
                   type="button"
                   disabled={edit !== -1}
@@ -110,13 +105,10 @@ export function Rewards({
       })}
       <button
         type="button"
-        disabled={edit !== -1 || items.length >= (thresholds ? 40 : 20)}
+        disabled={edit !== -1 || items.length >= 60}
         onClick={() => {
           open(items.length);
-          change([
-            ...items,
-            { threshold: thresholds ? 10 : 0, item: "rope", qty: 1 },
-          ]);
+          change([...items, { threshold: 1, item: "rope", qty: 1 }]);
         }}
       >
         <Plus />

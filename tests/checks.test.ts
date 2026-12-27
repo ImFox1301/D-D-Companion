@@ -566,6 +566,59 @@ it("проверяет цепочки событий, ход боя, откат 
     };
     const act = (id: string, op: string, data = {}, status = 200) =>
       run(master, "check", { op, id, ...data }, status);
+    const mixed = randomUUID();
+    const tier = (item: string, threshold: number) => ({
+      item,
+      threshold,
+      qty: 1,
+    });
+    const mixedSpec = {
+      ...spec,
+      dc: 12,
+      success: {
+        ...spec.success,
+        items: [tier("rope", 14), tier("oil", 15), tier("torch", 14)],
+      },
+      failure: {
+        ...spec.failure,
+        text: "Неудачный поиск",
+        items: [tier("oil", 8), tier("rope", 9)],
+      },
+    };
+    for (const threshold of [0, 21, 1.5])
+      await act(
+        mixed,
+        "save",
+        {
+          spec: {
+            ...mixedSpec,
+            failure: { ...spec.failure, items: [tier("oil", threshold)] },
+          },
+        },
+        400,
+      );
+    await act(mixed, "save", { spec: mixedSpec });
+    await act(mixed, "start");
+    await act(mixed, "roll", {
+      heroId: a.h.id,
+      rolls: [14 - mod(a.h.values[1])],
+    });
+    await act(mixed, "roll", {
+      heroId: b.h.id,
+      rolls: [8 - mod(b.h.values[1])],
+    });
+    const finished = (await act(mixed, "finish")).challenges.find(
+      (c: any) => c.id === mixed,
+    );
+    expect(finished.awards).toHaveLength(3);
+    expect(finished.awards).toEqual(
+      expect.arrayContaining([
+        { heroId: a.h.id, item: "rope", qty: 1 },
+        { heroId: a.h.id, item: "torch", qty: 1 },
+        { heroId: b.h.id, item: "oil", qty: 1 },
+      ]),
+    );
+    await act(mixed, "cancel");
     await act(first, "save", { spec });
     await act(second, "save", {
       spec: { ...spec, after: first, requires: "rope" },

@@ -125,29 +125,27 @@ export async function checkService(
             Array.isArray(s.tiers) &&
             s.tiers.length <= 40,
         );
-        const tiers: Tier[] =
-          s.mode === "story"
-            ? []
-            : s.tiers
-                .map((t) => {
-                  check(
-                    t &&
-                      Number.isInteger(t.threshold) &&
-                      t.threshold >= 1 &&
-                      t.threshold <= 20 &&
-                      Number.isInteger(t.qty) &&
-                      t.qty > 0 &&
-                      t.qty <= 999 &&
-                      catalog.some((i) => i.id === t.item),
-                    "Укажите порог, предмет и количество",
-                  );
-                  return {
-                    threshold: t.threshold,
-                    item: t.item,
-                    qty: t.qty,
-                  };
-                })
-                .sort((a, b) => b.threshold - a.threshold);
+        function rewards(items: Tier[], legacy = false): Tier[] {
+          return items
+            .map((t) => {
+              const threshold =
+                legacy && t?.threshold === undefined ? 1 : t?.threshold;
+              check(
+                t &&
+                  Number.isInteger(threshold) &&
+                  threshold >= 1 &&
+                  threshold <= 20 &&
+                  Number.isInteger(t.qty) &&
+                  t.qty > 0 &&
+                  t.qty <= 999 &&
+                  catalog.some((i) => i.id === t.item),
+                "Укажите предмет, количество и порог от 1 до 20",
+              );
+              return { threshold, item: t.item, qty: t.qty };
+            })
+            .sort((a, b) => b.threshold - a.threshold);
+        }
+        const tiers = s.mode === "story" ? [] : rewards(s.tiers);
         check(
           s.mode === "check" || s.mode === "story" || tiers.length,
           "Добавьте находки",
@@ -183,7 +181,7 @@ export async function checkService(
               Number.isInteger(v.hp) &&
               Math.abs(v.hp) <= 999 &&
               Array.isArray(v.items) &&
-              v.items.length <= 20,
+              v.items.length <= 60,
           );
           check(
             (v.ends === undefined || typeof v.ends === "boolean") &&
@@ -204,20 +202,7 @@ export async function checkService(
             consume,
             text: v.text,
             hp: v.hp,
-            items: v.items.map((t) => {
-              check(
-                t &&
-                  catalog.some((i) => i.id === t.item) &&
-                  Number.isInteger(t.qty) &&
-                  t.qty > 0 &&
-                  t.qty <= 999,
-              );
-              return {
-                item: t.item,
-                qty: t.qty,
-                threshold: 0,
-              };
-            }),
+            items: rewards(v.items, true),
           };
         }
         if (s.mode === "story")
@@ -480,7 +465,8 @@ export async function checkService(
                   : undefined;
             p.story = branch?.text;
             if (branch && (c.mode === "check" || p.id === first.id))
-              for (const t of branch.items) reward(p.id, t);
+              for (const t of branch.items)
+                if (!t.threshold || p.total! >= t.threshold) reward(p.id, t);
             const m = hero(p.id)!;
             if (spends(c, p.passed) && c.tool) {
               const bag = m.bag,

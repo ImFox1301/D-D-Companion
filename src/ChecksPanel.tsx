@@ -85,20 +85,41 @@ function Editor({
   const [legacyGroup, setLegacyGroup] = useState(
     draft?.tool && draft.requires !== draft.tool ? draft.requires : undefined,
   );
+  function draftRewards(key: "success" | "failure") {
+    if (!draft) return;
+    const branch = draft[key];
+    const legacy = draft.tiers.filter(
+      (t) => key === "success" || t.threshold < (draft.dc ?? 1),
+    );
+    if (!branch && !legacy.length) return;
+    return {
+      text: "",
+      hp: 0,
+      ...branch,
+      items: [...(branch?.items ?? []), ...legacy].map((t) => ({
+        ...t,
+        threshold: Math.min(20, Math.max(1, t.threshold || 1)),
+      })),
+    };
+  }
   const [s, update] = useState<Spec>(
     draft
       ? {
           ...draft,
+          tiers: [],
+          dc: draft.dc ?? (draft.tiers.length ? 1 : null),
+          success: draftRewards("success"),
+          failure: draftRewards("failure"),
           ...(!draft.consumable &&
           (draft.success?.consume || draft.failure?.consume)
             ? {
-                success: draft.success ?? {
+                success: draftRewards("success") ?? {
                   text: "",
                   hp: 0,
                   consume: false,
                   items: [],
                 },
-                failure: draft.failure ?? {
+                failure: draftRewards("failure") ?? {
                   text: "",
                   hp: 0,
                   consume: false,
@@ -375,19 +396,13 @@ function Editor({
               </p>
             )}
 
-            <details className="gates">
-              <summary>Предметы · {s.tiers.length}</summary>
+            {!!draft?.tiers.length && (
               <p>
-                Герой с лучшим итогом получает все предметы с достигнутых
-                порогов. При равенстве выигрывает первый записанный бросок.
+                После сохранения общие находки будут выдаваться каждому герою по
+                его результату. Проверьте сложность и списки предметов в обоих
+                исходах.
               </p>
-              <Rewards
-                catalog={room.catalog}
-                items={s.tiers}
-                change={(tiers) => patch({ tiers })}
-                thresholds
-              />
-            </details>
+            )}
             {(["success", "failure"] as const).map((key) => {
               const branch = s[key] ?? { text: "", hp: 0, items: [] };
               const update = (v: Partial<typeof branch>) =>
@@ -446,6 +461,11 @@ function Editor({
                       onChange={(e) => update({ hp: Number(e.target.value) })}
                     />
                   </label>
+                  <h4>Предметы · {branch.items.length}</h4>
+                  <p>
+                    Герой получает все предметы этого исхода, если его итог с
+                    модификаторами не ниже их порога.
+                  </p>
                   <Rewards
                     catalog={room.catalog}
                     items={branch.items}
@@ -864,7 +884,9 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                 >
                   {repeats
                     ? "Подтвердить попытку"
-                    : !c.tiers.length
+                    : !c.tiers.length &&
+                        !c.success?.items.length &&
+                        !c.failure?.items.length
                       ? "Завершить проверку"
                       : "Завершить и выдать находки"}
                 </button>

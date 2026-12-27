@@ -393,13 +393,15 @@ test("Карточка участника и поиск с разными кос
       .getByLabel("Текст после попытки")
       .first()
       .fill("Тайный ход открыт");
-    await master
-      .locator("summary")
-      .filter({ hasText: "Предметы · 0" })
-      .first()
-      .click();
+    await master.getByText("При провале", { exact: true }).click();
+    const failure = master.locator(".rewards").last();
+    await failure.getByText("Добавить предмет").click();
+    await failure.getByLabel("Порог нахождения").fill("4");
+    await failure.getByText("Готово").click();
+    await expect(failure.locator("strong")).toHaveText("≥ 4");
     const rewards = master.locator(".rewards").first();
     await rewards.getByText("Добавить предмет").click();
+    await rewards.getByLabel("Порог нахождения").fill("10");
     await rewards.getByText("Готово").click();
     await rewards.getByText("Добавить предмет").click();
     await rewards.getByLabel("Порог нахождения").fill("20");
