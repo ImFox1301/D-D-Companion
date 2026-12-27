@@ -29,6 +29,7 @@
     "vitest": "^4.1.12"
   },
   "scripts": {
+    "test:pwa": "npm run build && node --import tsx pwa/mobile.mjs",
     "e2e": "node node_modules/@playwright/test/cli.js test",
     "dev": "node --import tsx server/start.ts --dev",
     "test": "node node_modules/vitest/vitest.mjs run tests",

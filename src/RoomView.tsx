@@ -174,13 +174,20 @@ export function Rooms({
         .then((data) => loadPacks(data.sets))
         .catch(report);
   }, [gm, room?.role]);
+  function clearNetworkError() {
+    fail((previous) => (previous === "Нет связи с сервером" ? "" : previous));
+  }
   function report(e: any) {
     if (!mounted.current) return;
     if (e.status === 401) {
       location.reload();
       return;
     }
-    fail(e.message === "Failed to fetch" ? "Нет связи с сервером" : e.message);
+    fail(
+      e instanceof TypeError || !navigator.onLine
+        ? "Нет связи с сервером"
+        : e.message,
+    );
   }
   function update(data: Room) {
     if (!mounted.current) return;
@@ -190,6 +197,7 @@ export function Rooms({
   }
   const needsRefresh = useRef(false);
   async function refresh() {
+    if (!navigator.onLine) return;
     if (lock.current) {
       needsRefresh.current = true;
       return;
@@ -198,7 +206,10 @@ export function Rooms({
     try {
       if (!current.current) {
         const data = await api<{ rooms: Listing[] }>("rooms");
-        if (n === seq.current && mounted.current) list(data.rooms);
+        if (n === seq.current && mounted.current) {
+          list(data.rooms);
+          clearNetworkError();
+        }
         return;
       }
       const result = await api<Room>("rooms", {
@@ -206,6 +217,7 @@ export function Rooms({
         action: "read",
       });
       if (n !== seq.current || !mounted.current) return;
+      clearNetworkError();
       update(result);
     } catch (e) {
       if (n === seq.current) report(e);
@@ -217,6 +229,10 @@ export function Rooms({
     after?: () => void,
   ) {
     if (lock.current) return;
+    if (!navigator.onLine) {
+      fail("Нет связи с сервером");
+      return;
+    }
     lock.current = true;
     wait(true);
     fail("");
@@ -256,6 +272,7 @@ export function Rooms({
     mounted.current = true;
     const socket = io("/rooms", { transports: ["websocket"], forceNew: true });
     const sync = () => {
+      if (!navigator.onLine) return;
       if (!socket.connected) socket.connect();
       void refresh();
     };
@@ -274,11 +291,13 @@ export function Rooms({
       if (!document.hidden) sync();
     };
     const offline = () => {
+      seq.current++;
       socket.disconnect();
       connected(false);
     };
     window.addEventListener("offline", offline);
     window.addEventListener("online", sync);
+    window.addEventListener("pageshow", onVisibility);
     document.addEventListener("visibilitychange", onVisibility);
     let retries = 0;
     const timer = setInterval(() => {
@@ -292,6 +311,7 @@ export function Rooms({
       socket.disconnect();
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", sync);
+      window.removeEventListener("pageshow", onVisibility);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);

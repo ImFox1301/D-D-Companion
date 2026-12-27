@@ -366,21 +366,74 @@ function App() {
     </>
   );
 }
+function UpdateNotice() {
+  const [available, show] = useState(false);
+  const [offline, disconnect] = useState(!navigator.onLine);
+  useEffect(() => {
+    if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+    const sw = navigator.serviceWorker;
+    let controlled = !!sw.controller;
+    const changed = () => {
+      if (controlled && sw.controller) show(true);
+      controlled = !!sw.controller;
+    };
+    sw.addEventListener("controllerchange", changed);
+    const registration = sw
+      .register("/sw.js", { updateViaCache: "none" })
+      .catch(() => null);
+    const check = () => {
+      disconnect(!navigator.onLine);
+      if (!document.hidden && navigator.onLine)
+        void registration.then((r) => r?.update()).catch(() => {});
+    };
+    const lost = () => disconnect(true);
+    window.addEventListener("online", check);
+    window.addEventListener("offline", lost);
+    window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", check);
+    const timer = setInterval(check, 15 * 60 * 1000);
+    return () => {
+      clearInterval(timer);
+      sw.removeEventListener("controllerchange", changed);
+      window.removeEventListener("online", check);
+      window.removeEventListener("offline", lost);
+      window.removeEventListener("pageshow", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
+  if (!available || offline) return null;
+  return (
+    <aside className="updateNotice" role="status">
+      <div>
+        <strong>Доступна новая версия</strong>
+        <small>Сохраните изменения перед перезагрузкой.</small>
+      </div>
+      <button onClick={() => location.reload()}>Обновить</button>
+      <button aria-label="Позже" onClick={() => show(false)}>
+        <X />
+      </button>
+    </aside>
+  );
+}
 const root = createRoot(document.getElementById("root")!);
 let routeNumber = 0;
 function render() {
   root.render(
-    import.meta.env.VITE_DISABLE_DEMO !== "1" && location.hash === "#demo" ? (
-      <App />
-    ) : (
-      <Account
-        key={/^#(reset|owner)=/.test(location.hash) ? location.hash : "session"}
-        route={++routeNumber}
-      />
-    ),
+    <>
+      <UpdateNotice />
+      {import.meta.env.VITE_DISABLE_DEMO !== "1" &&
+      location.hash === "#demo" ? (
+        <App />
+      ) : (
+        <Account
+          key={
+            /^#(reset|owner)=/.test(location.hash) ? location.hash : "session"
+          }
+          route={++routeNumber}
+        />
+      )}
+    </>,
   );
 }
 window.addEventListener("hashchange", render);
 render();
-if (import.meta.env.PROD && "serviceWorker" in navigator)
-  navigator.serviceWorker.register("/sw.js");

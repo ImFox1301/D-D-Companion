@@ -464,19 +464,48 @@ export function Account({ route }: { route: number }) {
       wait(false);
       return;
     }
-    run(async () => {
-      try {
-        update(await api("me"));
-      } catch (e) {
-        if ((e as any).status !== 401) throw e;
-        update(null);
+    if (profile !== undefined) return;
+    let timer: number | undefined;
+    let delay = 1000;
+    let cancelled = false;
+    const restore = () => {
+      if (document.hidden || lock.current) return;
+      clearTimeout(timer);
+      if (!navigator.onLine) {
+        fail("Нет сети. Откроем приложение, когда связь восстановится.");
+        wait(false);
+        return;
       }
-    });
-  }, []);
+      run(async () => {
+        try {
+          update(await api("me"));
+        } catch (e) {
+          if ((e as any).status === 401) update(null);
+          else if (!cancelled) {
+            fail("Нет связи с сервером. Повторим подключение автоматически.");
+            timer = window.setTimeout(restore, delay);
+            delay = Math.min(delay * 2, 30000);
+          }
+        }
+      });
+    };
+    restore();
+
+    window.addEventListener("online", restore);
+    window.addEventListener("pageshow", restore);
+    document.addEventListener("visibilitychange", restore);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      window.removeEventListener("online", restore);
+      window.removeEventListener("pageshow", restore);
+      document.removeEventListener("visibilitychange", restore);
+    };
+  }, [profile, reset, owner]);
   useEffect(() => {
     if (!profile) return;
     const check = async () => {
-      if (document.hidden || lock.current) return;
+      if (document.hidden || !navigator.onLine || lock.current) return;
       try {
         const p = await api("me");
         if (p.user.id !== profile.user.id) {
@@ -492,9 +521,13 @@ export function Account({ route }: { route: number }) {
     };
     const timer = setInterval(check, 30000);
     document.addEventListener("visibilitychange", check);
+    window.addEventListener("online", check);
+    window.addEventListener("pageshow", check);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("online", check);
+      window.removeEventListener("pageshow", check);
     };
   }, [profile]);
   const submit = (e: FormEvent<HTMLFormElement>) => {
@@ -708,7 +741,7 @@ export function Account({ route }: { route: number }) {
             <Wizard run={run} draft={draft} update={update} exit={home} />
           ) : roomRoute ? (
             <Rooms
-              key={route}
+              key={user.id + ":" + route}
               profile={profile}
               newHero={() =>
                 run(async () => {
