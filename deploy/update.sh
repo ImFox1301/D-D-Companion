@@ -32,6 +32,7 @@ dump="backups/$(date -u +%Y%m%dT%H%M%SZ)-$previous.dump"
 compose exec -T db pg_dump -U mydungeon -Fc mydungeon > "$dump.tmp"
 test -s "$dump.tmp"
 mv "$dump.tmp" "$dump"
+bash deploy/verify-backup.sh "$dump"
 git switch --detach "$target"
 trap rollback ERR
 export APP_VERSION="$target"

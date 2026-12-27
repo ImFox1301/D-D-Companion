@@ -203,6 +203,41 @@ progress::-webkit-progress-value {
   width: 100%;
   margin-top: 10px;
 }
+.sessionPending {
+  display: grid;
+  min-height: 100svh;
+  place-content: center;
+  justify-items: center;
+  gap: 18px;
+  color: #c3bdd5;
+}
+.passwordField {
+  position: relative;
+  margin: 6px 0 14px;
+}
+.gate .passwordField input {
+  margin: 0;
+  padding-right: 48px;
+  min-height: 46px;
+}
+.passwordField input::-ms-reveal {
+  display: none;
+}
+.gate .passwordField button {
+  position: absolute;
+  inset: 1px 1px 1px auto;
+  width: 44px;
+  margin: 0;
+  padding: 0;
+  justify-content: center;
+  color: #c9b9de;
+  border-radius: 8px;
+}
+.gate .passwordField button:hover,
+.gate .passwordField button:focus-visible {
+  color: #f4cd8a;
+  background: #ffffff0b;
+}
 .gate details {
   margin: 20px 0 0;
   text-align: center;

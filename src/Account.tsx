@@ -1,5 +1,7 @@
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
+  Eye,
+  EyeOff,
   ArrowRight,
   ArrowLeft,
   Plus,
@@ -366,10 +368,55 @@ function Wizard({
     </section>
   );
 }
-export function Account() {
+function PasswordField({
+  confirm = false,
+  create = false,
+}: {
+  confirm?: boolean;
+  create?: boolean;
+}) {
+  const [visible, toggle] = useState(false);
+  const id = confirm ? "confirm" : "password";
+  const title = confirm ? "Подтвердите пароль" : "Пароль";
+  const action =
+    (visible ? "Скрыть " : "Показать ") +
+    (confirm ? "подтверждение пароля" : "пароль");
+  return (
+    <div>
+      <label htmlFor={id}>{title}</label>
+      <div className="passwordField">
+        <input
+          id={id}
+          name={id}
+          placeholder={confirm ? undefined : "От 10 символов"}
+          type={visible ? "text" : "password"}
+          required
+          minLength={10}
+          maxLength={128}
+          autoComplete={confirm || create ? "new-password" : "current-password"}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+        <button
+          type="button"
+          aria-label={action}
+          title={action}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => toggle(!visible)}
+        >
+          {visible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+        </button>
+      </div>
+    </div>
+  );
+}
+export function Account({ route }: { route: number }) {
   const roomRoute = /^#(room=|rooms$|master$|catalog=)/.test(location.hash);
   const owner = location.hash.startsWith("#owner=");
-  const [profile, update] = useState<Profile | null>(null),
+  const [profile, update] = useState<Profile | null | undefined>(
+      owner || location.hash.startsWith("#reset=") ? null : undefined,
+    ),
     [view, go] = useState("home");
   const [error, fail] = useState(""),
     [busy, wait] = useState(true),
@@ -409,6 +456,10 @@ export function Account() {
       });
   }
   useEffect(() => {
+    go("home");
+    fail("");
+  }, [route]);
+  useEffect(() => {
     if (reset || owner) {
       wait(false);
       return;
@@ -418,6 +469,7 @@ export function Account() {
         update(await api("me"));
       } catch (e) {
         if ((e as any).status !== 401) throw e;
+        update(null);
       }
     });
   }, []);
@@ -468,6 +520,22 @@ export function Account() {
     });
   };
   const alert = error && <p role="alert">{error}</p>;
+  if (profile === undefined)
+    return (
+      <div className="account sessionPending">
+        <Brand />
+        {error ? (
+          <>
+            {alert}
+            <button className="secondary" onClick={() => location.reload()}>
+              Повторить
+            </button>
+          </>
+        ) : (
+          <span role="status">Проверяем сеанс…</span>
+        )}
+      </div>
+    );
   if (!profile)
     return (
       <div className="gate account">
@@ -537,31 +605,8 @@ export function Account() {
                   />
                 </label>
               )}
-              <label>
-                Пароль
-                <input
-                  placeholder="От 10 символов"
-                  name="password"
-                  type="password"
-                  autoComplete={
-                    register || reset ? "new-password" : "current-password"
-                  }
-                  required
-                  minLength={10}
-                  maxLength={128}
-                />
-              </label>
-              {(register || reset) && (
-                <label>
-                  Подтвердите пароль
-                  <input
-                    name="confirm"
-                    required
-                    type="password"
-                    autoComplete="new-password"
-                  />
-                </label>
-              )}
+              <PasswordField create={register || reset} />
+              {(register || reset) && <PasswordField confirm />}
               {alert}
               <button disabled={busy} className="primary">
                 {register
@@ -624,8 +669,8 @@ export function Account() {
             <>
               <button
                 onClick={() => {
+                  home();
                   if (roomRoute) location.hash = "home";
-                  else home();
                 }}
               >
                 <Users />
@@ -663,6 +708,7 @@ export function Account() {
             <Wizard run={run} draft={draft} update={update} exit={home} />
           ) : roomRoute ? (
             <Rooms
+              key={route}
               profile={profile}
               newHero={() =>
                 run(async () => {

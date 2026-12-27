@@ -373,7 +373,10 @@ function render() {
     import.meta.env.VITE_DISABLE_DEMO !== "1" && location.hash === "#demo" ? (
       <App />
     ) : (
-      <Account key={++routeNumber} />
+      <Account
+        key={/^#(reset|owner)=/.test(location.hash) ? location.hash : "session"}
+        route={++routeNumber}
+      />
     ),
   );
 }
