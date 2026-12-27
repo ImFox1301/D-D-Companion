@@ -66,22 +66,36 @@ export function BonusHint({
     tip = useRef<HTMLDivElement>(null);
   const [mode, set] = useState<"hover" | "pin" | "focus" | null>(null);
   useLayoutEffect(() => {
-    if (!mode || !button.current || !tip.current) return;
-    const rect = button.current.getBoundingClientRect(),
-      box = tip.current;
-    const x = Math.max(
-      10,
-      Math.min(
-        innerWidth - box.offsetWidth - 10,
-        rect.left + rect.width / 2 - box.offsetWidth / 2,
-      ),
-    );
-    const y =
-      rect.top > box.offsetHeight + 12
-        ? rect.top - box.offsetHeight - 8
-        : Math.min(rect.bottom + 8, innerHeight - box.offsetHeight - 10);
-    box.style.left = x + "px";
-    box.style.top = Math.max(8, y) + "px";
+    if (!mode) return;
+    const position = () => {
+      if (!button.current || !tip.current) return;
+      const rect = button.current.getBoundingClientRect(),
+        box = tip.current;
+      if (rect.bottom < 0 || rect.top > innerHeight) {
+        set(null);
+        return;
+      }
+      const x = Math.max(
+        10,
+        Math.min(
+          innerWidth - box.offsetWidth - 10,
+          rect.left + rect.width / 2 - box.offsetWidth / 2,
+        ),
+      );
+      const y =
+        rect.top > box.offsetHeight + 12
+          ? rect.top - box.offsetHeight - 8
+          : Math.min(rect.bottom + 8, innerHeight - box.offsetHeight - 10);
+      box.style.left = x + "px";
+      box.style.top = Math.max(8, y) + "px";
+    };
+    position();
+    window.addEventListener("resize", position);
+    document.addEventListener("scroll", position, true);
+    return () => {
+      window.removeEventListener("resize", position);
+      document.removeEventListener("scroll", position, true);
+    };
   }, [mode, monster, level, full]);
   useEffect(() => {
     if (!mode) return;
@@ -98,13 +112,10 @@ export function BonusHint({
     };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape, true);
-    window.addEventListener("resize", close);
-    document.addEventListener("scroll", outside, true);
+
     return () => {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("keydown", escape, true);
-      window.removeEventListener("resize", close);
-      document.removeEventListener("scroll", outside, true);
     };
   }, [mode]);
   return (

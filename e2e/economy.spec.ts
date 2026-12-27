@@ -853,7 +853,9 @@ test("Бросок игрока с преимуществом, атака в б�
     if (info.project.name === "mobile") await hint.click();
     else await hint.hover();
     await expect(player.getByRole("tooltip")).toContainText("1к10 + 1");
-    await capture(player, "wind-hint");
+    await expect(player.getByRole("tooltip")).toBeVisible();
+    await player.screenshot({ path: test.info().outputPath("wind-hint.png") });
+    await expect(player.getByRole("tooltip")).toBeVisible();
     await player.keyboard.press("Escape");
     await expect(player.getByRole("tooltip")).toHaveCount(0);
     await player.getByText("Другие действия", { exact: true }).click();
