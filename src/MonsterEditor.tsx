@@ -1,3 +1,4 @@
+import { BonusHint } from "./BonusHint";
 import type { Monster, Attack } from "./battle";
 import { dice } from "./dice";
 import { stats, mod, signed } from "./rules";
@@ -212,14 +213,17 @@ export function MonsterEditor({
           }
         />
       </label>
-      <label className="pack-check">
-        <input
-          type="checkbox"
-          checked={m.bonus}
-          onChange={(e) => patch({ bonus: e.target.checked })}
-        />
-        Бонусное действие
-      </label>
+      <div className="bonusLabel">
+        <label className="pack-check">
+          <input
+            type="checkbox"
+            checked={m.bonus}
+            onChange={(e) => patch({ bonus: e.target.checked })}
+          />
+          Бонусное действие
+        </label>
+        <BonusHint editor />
+      </div>
       {m.attacks.map((a, i) => {
         const set = (v: Partial<Attack>) =>
           patch({

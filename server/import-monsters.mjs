@@ -249,7 +249,9 @@ const data = raw.map((m, i) => {
     ],
     attacks,
     sequence,
-    bonus: !!m.special_abilities?.some((x) => /bonus action/i.test(x.desc)),
+    bonus: !!m.special_abilities?.some((x) =>
+      /as a bonus action|take a bonus action/i.test(x.desc),
+    ),
   };
 });
 if (

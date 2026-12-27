@@ -791,6 +791,27 @@ it("проверяет цепочки событий, ход боя, откат 
     expect((await run(master, "read")).battles[0].revision).toBe(
       battle.revision,
     );
+    await step("adjust", { target: wolves[0].id, delta: -999 });
+    expect(battle.endsAt).toBeUndefined();
+    await step("adjust", { target: wolves[1].id, delta: -999 });
+    expect(battle.resolution).toBe("victory");
+    const deadline = battle.endsAt!;
+    expect(deadline - Date.now()).toBeGreaterThan(27000);
+    expect((await run(a, "read")).battles[0].endsAt).toBe(deadline);
+    await step("end", {}, master, 409);
+    await step("finish", {}, a, 403);
+    await step("undo");
+    expect(battle.endsAt).toBeUndefined();
+    await step("undo");
+    await step("adjust", { target: a.h.id, delta: -999 });
+    await step("adjust", { target: b.h.id, delta: -b.h.hp });
+    expect(battle.endsAt).toBeUndefined();
+    await step("adjust", { target: b.h.id, delta: -999 });
+    expect(battle.resolution).toBe("defeat");
+    await step("adjust", { target: b.h.id, delta: 1 });
+    expect(battle.endsAt).toBeUndefined();
+    for (let i = 0; i < 4; i++) await step("undo");
+    expect(battle.resolution).toBeUndefined();
     const firstActor = battle.fighters[battle.index].id;
     await step("end");
     await step("end");
@@ -801,6 +822,16 @@ it("проверяет цепочки событий, ход боя, откат 
     expect(battle.round).toBe(1);
     expect(battle.undoLabel).toBeUndefined();
     await turn(a.h.id);
+    await step("adjust", { target: a.h.id, delta: -2 });
+    const beforeWind = [...battle.actions];
+    await step("request", { actionType: "bonus", digital: true }, a);
+    expect(battle.last).toContain("восстановлено 2 ОЗ");
+    expect(battle.bonus).toBe(false);
+    expect(battle.actions).toEqual(beforeWind);
+    await step("request", { actionType: "bonus", digital: true }, a, 400);
+    await step("undo");
+    expect(battle.bonus).toBe(true);
+    await step("undo");
     const potions = async () =>
       (await run(a, "read")).members.find((m: any) => m.userId === a.uid).bag
         .items.healing ?? 0;

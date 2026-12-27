@@ -1,3 +1,5 @@
+import { CharacterActions } from "./CharacterActions";
+import { BattleClock, useOutcomes } from "./OutcomeEffect";
 import { Rest } from "./Rest";
 import { LootToast } from "./LootToast";
 import { Sessions } from "./Sessions";
@@ -53,7 +55,7 @@ const describe = (h: Character) =>
 function Hero({ h, onClick }: { h: Character; onClick: () => void }) {
   return (
     <button className="card" onClick={onClick}>
-      <Portrait race={h.race} />
+      <Portrait race={h.race} photo={h.photo} />
       <div>
         <b>{fullName(h)}</b>
         <p>{describe(h)}</p>
@@ -135,9 +137,11 @@ function Privacy({
 
 export function Rooms({
   profile,
+  updateProfile,
   newHero,
 }: {
   profile: Profile;
+  updateProfile: (profile: Profile) => void;
   newHero: () => void;
 }) {
   const { characters, user } = profile;
@@ -189,8 +193,10 @@ export function Rooms({
         : e.message,
     );
   }
+  const outcomes = useOutcomes(user.id);
   function update(data: Room) {
     if (!mounted.current) return;
+    outcomes.snapshot(data);
     current.current = data.id;
     set(data);
     history.replaceState(null, "", "#room=" + data.id);
@@ -249,6 +255,7 @@ export function Rooms({
         return;
       }
       update(result);
+      outcomes.rolled(result, action, params);
       if (
         action === "read" &&
         result.status === "inactive" &&
@@ -400,7 +407,7 @@ export function Rooms({
           }}
         >
           <Effect hp={m.hp} />
-          <Portrait race={m.character.race} />
+          <Portrait race={m.character.race} photo={m.character.photo} />
           <span className="name">
             {fullName(m.character)}
             <small>
@@ -611,10 +618,8 @@ export function Rooms({
                 <h1>{fullName(chosen)}</h1>
               </div>
               <section>
-                <div className="row">
-                  <Portrait race={chosen.race} />
-                  <h2>Лист персонажа</h2>
-                </div>
+                <CharacterActions hero={chosen} update={updateProfile} />
+                <h2>Лист персонажа</h2>
                 <Summary hero={chosen} />
                 <h3>Стартовое снаряжение</h3>
                 <p>{chosen.items.join(", ")}</p>
@@ -793,7 +798,10 @@ export function Rooms({
                     <h2>Заявки · {room.requests.length}</h2>
                     {room.requests.map((a) => (
                       <div className="row application" key={a.userId}>
-                        <Portrait race={a.character.race} />
+                        <Portrait
+                          race={a.character.race}
+                          photo={a.character.photo}
+                        />
                         <div>
                           {fullName(a.character)}
                           <p>
@@ -828,6 +836,7 @@ export function Rooms({
                     ))}
                   </section>
                 )}
+                {outcomes.effect}
                 <LootToast room={room} uid={user.id} />
                 {page !== "checks" &&
                   room.battles
@@ -838,7 +847,12 @@ export function Rooms({
                         className="activeChallenge"
                         onClick={() => changeTab("checks")}
                       >
-                        {b.announced ? (
+                        {b.endsAt ? (
+                          <BattleClock
+                            battle={b}
+                            serverTime={room.serverTime}
+                          />
+                        ) : b.announced ? (
                           "Ожидает начала · " + b.title
                         ) : (
                           <>
@@ -919,7 +933,10 @@ export function Rooms({
                           >
                             <X />
                           </button>
-                          <Portrait race={member.character.race} />
+                          <Portrait
+                            race={member.character.race}
+                            photo={member.character.photo}
+                          />
                           <h2>{fullName(member.character)}</h2>
                           <p>{describe(member.character)}</p>
                           {master && (

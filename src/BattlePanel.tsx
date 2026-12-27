@@ -1,3 +1,5 @@
+import { BonusHint } from "./BonusHint";
+import { BattleClock, outcomeName } from "./OutcomeEffect";
 import { api } from "./api";
 import { Play, Dices, SkipForward, Undo2 } from "lucide-react";
 import { Icon } from "./ItemArt";
@@ -620,13 +622,22 @@ function Turn({ room, b, uid, send, book }: Playing) {
     </>
   );
   const currentMonster = book.find((m) => m.id === actor.monster);
+  const hint = (
+    <BonusHint
+      monster={currentMonster}
+      level={owner?.character.level}
+      full={actor.hp === actor.max}
+      isMonster={!!actor.monster}
+    />
+  );
   return (
     <>
       {master && (
         <>
           <h3>Ход · {actor.name}</h3>
           <p>
-            Атаки · {b.actions.length} {b.bonus && " · Бонусное действие"}
+            Атаки · {b.actions.length}{" "}
+            {b.bonus && <> · Бонусное действие {hint}</>}
           </p>
         </>
       )}
@@ -1129,6 +1140,11 @@ function Turn({ room, b, uid, send, book }: Playing) {
           {control && !req && (
             <details open={master || !b.actions.length}>
               <summary>Другие действия</summary>
+              {b.bonus && (
+                <div className="bonusLabel">
+                  {mine ? "Второе дыхание" : "Бонусное действие"} {hint}
+                </div>
+              )}
               <div className="row">
                 {b.bonus && mine && (
                   <button
@@ -1137,7 +1153,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     }
                   >
                     <Dices />
-                    Второе дыхание · к10
+                    Бросить к10 в браузере
                   </button>
                 )}
                 {b.bonus && (
@@ -1148,7 +1164,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                         : run("bonus")
                     }
                   >
-                    {mine ? "Второе дыхание" : "Бонусное действие"}
+                    {mine ? "Бросок за столом" : "Отметить бонусное действие"}
                   </button>
                 )}
                 {!!b.actions.length && (
@@ -1181,7 +1197,10 @@ export function LiveBattle(props: Playing) {
   const actor = b.fighters[b.index];
   const me = b.fighters.find((f) => f.user === uid);
   const cards = b.fighters.map((f, i) => (
-    <div className={"unit " + (i === b.index ? "turn" : "")} key={f.id}>
+    <div
+      className={"unit " + (!b.endsAt && i === b.index ? "turn" : "")}
+      key={f.id}
+    >
       <Effect hp={f.hp} />
       <span title={f.die + signed(f.dex)}>{f.initiative}</span>
       <div>
@@ -1201,7 +1220,7 @@ export function LiveBattle(props: Playing) {
         {f.hp}/{f.max}
         <small>КД {f.ac}</small>
       </div>
-      {master && i === b.index && (
+      {master && !b.endsAt && i === b.index && (
         <button
           className="endTurn"
           title="Закончить ход"
@@ -1211,10 +1230,11 @@ export function LiveBattle(props: Playing) {
           Закончить ход
         </button>
       )}
-      {(master || (uid === f.user && f.reaction && !!f.hp)) && (
+      {(master || (!b.endsAt && uid === f.user && f.reaction && !!f.hp)) && (
         <details>
           <summary>Действия</summary>
-          {f.reaction &&
+          {!b.endsAt &&
+            f.reaction &&
             !!f.hp &&
             (f.user === uid || (master && f.monster)) && (
               <button onClick={() => run("reaction", { target: f.id })}>
@@ -1227,7 +1247,7 @@ export function LiveBattle(props: Playing) {
                 {[-1, 1].map((n) => (
                   <button
                     key={n}
-                    disabled={!!b.pending || !b.fighters[i + n]}
+                    disabled={!!b.endsAt || !!b.pending || !b.fighters[i + n]}
                     onClick={() => run("move", { target: f.id, direction: n })}
                   >
                     {n < 0 ? "Выше" : "Ниже"}
@@ -1269,14 +1289,20 @@ export function LiveBattle(props: Playing) {
           <span>Раунд {b.round}</span>
           <span>{b.title}</span>
         </div>
-        <h2>
-          {actor.icon && <Icon item={{ kind: "monster", icon: actor.icon }} />}
-          {me === actor ? "Ваш ход" : "Ходит " + actor.name}
-        </h2>
+        {b.endsAt ? (
+          <BattleClock battle={b} serverTime={room.serverTime} />
+        ) : (
+          <h2>
+            {actor.icon && (
+              <Icon item={{ kind: "monster", icon: actor.icon }} />
+            )}
+            {me === actor ? "Ваш ход" : "Ходит " + actor.name}
+          </h2>
+        )}
         {b.last && !b.last.startsWith("Начало боя · ") && (
           <p className="combatResult">{b.last}</p>
         )}
-        {me === actor ? (
+        {b.endsAt ? null : me === actor ? (
           <Turn {...props} key={"turn-" + b.id + "-" + b.revision} />
         ) : (
           <p>{me ? "Ожидайте своего хода" : "Вы наблюдаете за боем"}</p>
@@ -1292,6 +1318,14 @@ export function LiveBattle(props: Playing) {
         {b.title}
       </h2>
       <p>Раунд {b.round}</p>
+      {b.endsAt && (
+        <>
+          <BattleClock battle={b} serverTime={room.serverTime} />
+          <button className="primary" onClick={() => run("finish")}>
+            Завершить бой сейчас
+          </button>
+        </>
+      )}
       {b.round === 1 && ["heroes", "monsters"].includes(b.opening ?? "") && (
         <p>
           Преимущество на атаки ·{" "}
@@ -1308,7 +1342,7 @@ export function LiveBattle(props: Playing) {
           Отменить последнее действие
         </button>
       )}
-      <Turn {...props} key={"turn-" + b.id + b.revision} />
+      {!b.endsAt && <Turn {...props} key={"turn-" + b.id + b.revision} />}
       {master && (
         <div className="row">
           {confirm ? (
@@ -1325,10 +1359,22 @@ export function LiveBattle(props: Playing) {
                     Удалить навсегда
                   </button>
                 </>
+              ) : b.endsAt ? (
+                <button onClick={() => run("finish")}>Подтвердить</button>
               ) : (
-                <button className="danger" onClick={() => run(confirm)}>
-                  Подтвердить
-                </button>
+                <>
+                  <button
+                    onClick={() => run("finish", { resolution: "victory" })}
+                  >
+                    Победа
+                  </button>
+                  <button
+                    onClick={() => run("finish", { resolution: "defeat" })}
+                  >
+                    Поражение
+                  </button>
+                  <button onClick={() => run("finish")}>Без исхода</button>
+                </>
               )}
               <button onClick={() => ask("")}>Назад</button>
             </>
@@ -1340,7 +1386,9 @@ export function LiveBattle(props: Playing) {
               >
                 Изменить бой
               </button>
-              <button onClick={() => ask("finish")}>Завершить бой</button>
+              {!b.endsAt && (
+                <button onClick={() => ask("finish")}>Завершить бой</button>
+              )}
               <button onClick={() => ask("cancel")}>Отменить бой</button>
             </>
           )}
@@ -1367,7 +1415,7 @@ export function PastBattle({ b }: { b: Battle }) {
     <section>
       <small>Бой · {b.location || "Вне локации"}</small>
       <h3>{b.title}</h3>
-      <p>{b.phase === "done" ? "Завершён" : "Отменён"}</p>
+      <p>{b.phase === "done" ? outcomeName(b.resolution) : "Отменён"}</p>
       <p>Раундов · {b.round}</p>
       {b.fighters.map((f) => (
         <p key={f.id}>

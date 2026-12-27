@@ -31,6 +31,24 @@ type Undo = {
   wind?: boolean;
 };
 type Saved = Battle & { dynamicOpening?: boolean; undo: Record<string, Undo> };
+function updateEnding(b: Battle) {
+  if (b.phase !== "active") return;
+  const allies = b.fighters.filter((f) => f.user),
+    enemies = b.fighters.filter((f) => f.monster);
+  const resolution =
+    allies.length && allies.every((f) => f.dead)
+      ? "defeat"
+      : enemies.length && enemies.every((f) => f.dead)
+        ? "victory"
+        : undefined;
+  if (!resolution) {
+    delete b.endsAt;
+    delete b.resolution;
+  } else if (b.resolution !== resolution || !b.endsAt) {
+    b.resolution = resolution;
+    b.endsAt = Date.now() + 30000;
+  }
+}
 function check(
   value: unknown,
   msg = "Проверьте параметры боя",
@@ -84,6 +102,16 @@ export async function battleService(
           }
         }
       }
+    for (const live of rows.filter((x) => x.phase === "active")) {
+      const end = live.endsAt;
+      updateEnding(live);
+      if (end !== live.endsAt)
+        await q("UPDATE battles SET data=$1 WHERE room=$2 AND id=$3", [
+          JSON.stringify(live),
+          room,
+          live.id,
+        ]);
+    }
     if (!cmd && master) {
       const live = rows.find((b) => b.phase === "active");
       if (live) {
@@ -220,6 +248,21 @@ export async function battleService(
       "Состояние боя изменилось",
       409,
     );
+    if (b.endsAt)
+      check(
+        [
+          "finish",
+          "adjust",
+          "edit",
+          "undo",
+          "reset",
+          "cancel",
+          "delete",
+        ].includes(op),
+        "Бой окончен. Ожидается завершение события",
+        409,
+      );
+    delete b.rollFeedback;
     if (op === "undo") {
       owner();
       check(b.phase === "active", "Бой не идёт", 409);
@@ -489,6 +532,8 @@ export async function battleService(
       if (op === "reset") {
         if (b.dynamicOpening) b.opening = "outcome";
         delete b.dynamicOpening;
+        delete b.endsAt;
+        delete b.resolution;
         Object.assign(b, {
           phase: "draft",
           round: 0,
@@ -602,8 +647,20 @@ export async function battleService(
           )[cmd.mode];
       } else if (op === "finish") {
         owner();
+        if (
+          !b.resolution &&
+          (cmd.resolution === "victory" || cmd.resolution === "defeat")
+        )
+          b.resolution = cmd.resolution;
         b.phase = "done";
-        note = "Бой завершён · " + b.title;
+        note =
+          (b.resolution === "victory"
+            ? "Победа"
+            : b.resolution === "defeat"
+              ? "Поражение"
+              : "Бой завершён") +
+          " · " +
+          b.title;
       } else if (op === "adjust") {
         owner();
         check(
@@ -690,6 +747,12 @@ export async function battleService(
           if (cmd.roll === 20) health(actor, 1);
           else if (cmd.roll >= 10) actor.success++;
           else actor.failure += cmd.roll === 1 ? 2 : 1;
+          if (digital)
+            b.rollFeedback = {
+              total: cmd.roll,
+              passed: cmd.roll >= 10,
+              label: "Спасбросок от смерти",
+            };
           actor.dead = actor.failure >= 3;
           actor.stable = actor.success >= 3;
           note = actor.name + " · спасбросок от смерти · " + cmd.roll;
@@ -746,6 +809,12 @@ export async function battleService(
               "Введите к20",
             );
             const r = hit(cmd.rolls, cmd.mode, bonus, target.ac);
+            if (digital)
+              b.rollFeedback = {
+                total: r.result + bonus,
+                passed: r.hit,
+                label: r.hit ? "Попадание" : "Промах",
+              };
             lands = r.hit;
             crit = r.critical;
             note +=
@@ -764,6 +833,14 @@ export async function battleService(
             const save =
               cmd.roll + (book.get(target.monster!)?.dexSave ?? target.dex);
             lands = save < dc;
+            if (digital)
+              b.rollFeedback = {
+                total: save,
+                passed: lands,
+                label: lands
+                  ? "Враг не прошёл спасбросок"
+                  : "Враг прошёл спасбросок",
+              };
             note +=
               " · Ловкость " +
               save +
@@ -819,6 +896,16 @@ export async function battleService(
               : [a.key];
           b.actions.splice(b.actions.indexOf(a.key), 1);
           const r = hit(cmd.rolls, cmd.mode, a.bonus, target.ac);
+          if (digital)
+            b.rollFeedback = {
+              total: r.result + a.bonus,
+              passed: r.hit,
+              label: r.critical
+                ? "Критическое попадание"
+                : r.hit
+                  ? "Попадание"
+                  : "Промах",
+            };
           note =
             actor.name +
             " → " +
@@ -853,7 +940,16 @@ export async function battleService(
               "Введите к10",
             );
             const m = member(actor.id)!;
+            const before = actor.hp;
             health(actor, cmd.roll + m.character.level);
+            note =
+              actor.name +
+              " · Второе дыхание · " +
+              cmd.roll +
+              signed(m.character.level) +
+              " · восстановлено " +
+              (actor.hp - before) +
+              " ОЗ";
             m.bag.windUsed = true;
             await q("UPDATE vitality SET bag=$1 WHERE room=$2 AND hero=$3", [
               JSON.stringify(m.bag),
@@ -862,11 +958,7 @@ export async function battleService(
             ]);
           }
           b.bonus = false;
-          note =
-            actor.name +
-            (actor.user
-              ? " · Второе дыхание · к10 → " + cmd.roll
-              : " · бонусное действие");
+          if (!actor.user) note = actor.name + " · бонусное действие за столом";
           spent();
         } else if (op === "use") {
           check(
@@ -923,6 +1015,11 @@ export async function battleService(
       cmd.rolls.length === 2
     )
       note += " · к20: " + cmd.rolls.join(" / ");
+    updateEnding(b);
+    if (b.phase !== "active") {
+      delete b.endsAt;
+      if (b.phase === "cancelled") delete b.resolution;
+    }
     b.last = note;
     b.revision++;
     if (["done", "cancelled"].includes(b.phase)) {

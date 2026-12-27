@@ -129,6 +129,88 @@ describe.sequential("Аккаунты, персонажи и права адми
     expect(success(await request("me", cookie)).characters).toEqual(
       state.characters,
     );
+    const id = state.characters[0].id;
+    const erase = { op: "delete", id, confirm: true };
+    rejected(await request("character", other, erase));
+    rejected(await request("character", cookie, { ...erase, confirm: false }));
+    rejected(
+      await request("character", cookie, { id, op: "photo", photo: "bad" }),
+    );
+    // 1 × 1 JPEG
+    const photo =
+      "/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AKpAB//Z";
+    const upload = { id, op: "photo", photo };
+    rejected(await request("character", other, upload));
+    const path =
+      "portrait/" +
+      success(await request("character", cookie, upload)).characters[0].photo;
+    expect((await request(path, cookie)).rawPayload.toString("base64")).toBe(
+      photo,
+    );
+    rejected(await request(path, other));
+    rejected(await request(path));
+    const roomId = success(
+      await request("rooms", other, {
+        action: "create",
+        name: "Таверна",
+        private: false,
+      }),
+    ).id;
+    success(
+      await request("rooms", cookie, {
+        roomId,
+        action: "join",
+        characterId: id,
+      }),
+    );
+    expect((await request(path, other)).statusCode).toBe(200);
+    const fight = crypto.randomUUID();
+    success(
+      await request("rooms", other, {
+        roomId,
+        action: "battle",
+        id: fight,
+        op: "save",
+        monsters: ["rat"],
+        title: "Бой",
+      }),
+    );
+    const battle = success(
+      await request("rooms", other, {
+        roomId,
+        action: "battle",
+        id: fight,
+        op: "start",
+        revision: 0,
+        exclude: [],
+      }),
+    ).battles[0];
+    expect((await request("character", cookie, erase)).statusCode).toBe(409);
+    success(
+      await request("rooms", other, {
+        roomId,
+        action: "battle",
+        id: fight,
+        op: "finish",
+        revision: battle.revision,
+      }),
+    );
+    expect(
+      success(await request("character", cookie, erase)).characters,
+    ).toEqual([]);
+    const room = success(
+      await request("rooms", other, { action: "read", roomId }),
+    );
+    rejected(await request(path, cookie));
+    expect(room.members).toHaveLength(0);
+    expect(room.battles[0].phase).toBe("done");
+    rejected(
+      await request("rooms", cookie, {
+        roomId,
+        action: "join",
+        characterId: id,
+      }),
+    );
   });
 
   it("не допускает более двадцати персонажей на аккаунт", async () => {

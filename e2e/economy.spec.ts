@@ -74,8 +74,12 @@ async function capture(page: Page, name: string) {
     overflow,
     `Горизонтальная прокрутка на экране ${name}`,
   ).toBeLessThanOrEqual(1);
+  const outcome = name === "rolled-result" || name === "battle-outcome";
   await page.screenshot({
-    animations: "disabled",
+    animations: outcome ? "allow" : "disabled",
+    style: outcome
+      ? ".outcomeFlash,.outcomeFlash * { animation-delay: -1s !important; animation-play-state: paused !important; }"
+      : undefined,
     path: test.info().outputPath(`${name}.png`),
     fullPage: true,
   });
@@ -792,6 +796,9 @@ test("Бросок игрока с преимуществом, атака в б�
     await Promise.all([player, master].map((p) => p.goto("/#room=" + roomId)));
     await button(master, "События").click();
     await field(master, "title").fill("Отыскать следы");
+    await field(master, "dc").fill(
+      info.project.name === "mobile" ? "99" : "-99",
+    );
     await button(master, "Сохранить черновик").click();
     await button(master, "Начать").click();
     await master.getByLabel("С преимуществом", { exact: true }).click();
@@ -801,6 +808,13 @@ test("Бросок игрока с преимуществом, атака в б�
     await button(player, /Идёт проверка/).click();
     await expect(player.locator(".rollInfo")).toContainText("С преимуществом");
     await button(player, "Пройти проверку").click();
+    await expect(player.locator(".outcomeFlash")).toContainText(
+      info.project.name === "mobile"
+        ? "Проверка провалена"
+        : "Проверка пройдена",
+    );
+    await expect(player.locator(".crest span")).toHaveText(/^-?\d+$/);
+    await capture(player, "rolled-result");
     await expect(master.locator(".participant .result")).toContainText(
       "Два броска",
     );
@@ -834,7 +848,19 @@ test("Бросок игрока с преимуществом, атака в б�
     await master.getByLabel("Бросок атаки игрока").selectOption("adv");
     await expect(player.getByText(/С преимуществом · 2к20/)).toBeVisible();
     await capture(player, "player-digital");
+    await player.getByText("Другие действия", { exact: true }).click();
+    const hint = button(player, "Как работает бонусное действие");
+    if (info.project.name === "mobile") await hint.click();
+    else await hint.hover();
+    await expect(player.getByRole("tooltip")).toContainText("1к10 + 1");
+    await capture(player, "wind-hint");
+    await player.keyboard.press("Escape");
+    await expect(player.getByRole("tooltip")).toHaveCount(0);
+    await player.getByText("Другие действия", { exact: true }).click();
     await button(player, "Бросить на попадание").click();
+    await expect(player.locator(".outcomeFlash")).toContainText(
+      /попадание|промах/i,
+    );
     await expect(master.locator(".combatResult")).toContainText("против КД");
     await button(master, "Отменить последнее действие").click();
     await expect(button(player, "Бросить на попадание")).toBeVisible();
@@ -848,6 +874,85 @@ test("Бросок игрока с преимуществом, атака в б�
     await expect(master.locator(".unit.turn")).toContainText("Огр");
     await button(master, "Отменить последнее действие").click();
     await expect(master.locator(".unit.turn")).toContainText("Эрик");
+  } finally {
+    await player.close();
+  }
+});
+test("Итог битвы, досрочное завершение и серверный таймер", async ({
+  page: master,
+  browser,
+}, info) => {
+  test.setTimeout(120000);
+  const player = await browser.newPage({
+    viewport:
+      info.project.name === "mobile"
+        ? { width: 375, height: 812 }
+        : { width: 1280, height: 800 },
+  });
+  try {
+    await register(master);
+    const { id: roomId } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Арена",
+      private: false,
+    });
+    await join(player, roomId, "Эрик");
+    await Promise.all([player, master].map((p) => p.goto("/#room=" + roomId)));
+    await button(master, "События").click();
+    const id = randomUUID();
+    const cmd = (op: string, data = {}) =>
+      post<Room>(master, "rooms", {
+        roomId,
+        action: "battle",
+        op,
+        id,
+        ...data,
+      });
+    await cmd("save", { monsters: ["goblin"], title: "Подвал" });
+    const active = (await cmd("start", { revision: 0, exclude: [] }))
+      .battles[0];
+    await button(player, /Идёт бой/).click();
+    await expect(master.locator(".unit")).toHaveCount(2);
+    const manual = info.project.name === "mobile";
+    if (active.fighters[active.index].user)
+      await button(master, "Закончить ход").click();
+    const monsterHint = master.locator(".bonusLabel .bonusHint");
+    if (manual) await monsterHint.tap();
+    else await monsterHint.hover();
+    await expect(master.getByRole("tooltip")).toContainText("Ловкий побег");
+    await master.locator(".combat h2").click();
+    await expect(master.getByRole("tooltip")).toHaveCount(0);
+    const target = active.fighters.find((f) => Boolean(f.user) === manual)!.id;
+    const result = (
+      await cmd("adjust", {
+        target,
+        delta: -999,
+        revision:
+          active.revision + (active.fighters[active.index].user ? 1 : 0),
+      })
+    ).battles[0];
+    const label = manual ? "Поражение" : "Победа";
+    await expect(player.locator(".outcomeFlash")).toContainText(label);
+    await expect(master.locator(".battleClock")).toContainText(label);
+    await expect(player.locator(".battleClock")).toContainText("До завершения");
+    await capture(player, "battle-outcome");
+    await button(player, "Обзор").click();
+    if (manual) await button(master, "Завершить бой сейчас").click();
+    else await button(master, "Обзор").click();
+    for (const p of [player, master]) {
+      await expect(p.locator(".battleClock")).toHaveCount(0, {
+        timeout: 39000,
+      });
+      await expect(
+        button(p, p === master && manual ? "События" : "Обзор"),
+      ).toHaveAttribute("aria-pressed", "true");
+    }
+    const done = (
+      await post<Room>(player, "rooms", { roomId, action: "read" })
+    ).battles.find((x) => x.id === id)!;
+    expect(done.phase).toBe("done");
+    expect(done.resolution).toBe(manual ? "defeat" : "victory");
+    if (!manual) expect(done.closedAt!).toBeGreaterThanOrEqual(result.endsAt!);
   } finally {
     await player.close();
   }

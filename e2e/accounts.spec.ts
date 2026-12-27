@@ -90,6 +90,30 @@ test("Игрок регистрируется, создаёт героя и на
   await expect(button(page, "Войти")).toBeVisible();
   await login(page, username, playerPassword);
   await expect(hero).toBeVisible();
+  await hero.click();
+  const input = page.locator('.portraitActions input[type="file"]');
+  await input.setInputFiles("public/icon-192.png");
+  await button(page, "Сохранить фото").click();
+  const photo = page.locator(".portraitActions img.avatar");
+  await expect(photo).toHaveAttribute("src", /\/api\/portrait\//);
+  await page.reload();
+  await expect(photo).toBeVisible();
+  await expect
+    .poll(() => photo.evaluate((img) => (img as HTMLImageElement).naturalWidth))
+    .toBe(320);
+  const src = await photo.getAttribute("src");
+  await capture(page, "photo-card");
+  await button(page, "Вернуть стандартное фото").click();
+  await expect(photo).toHaveCount(0);
+  expect((await page.request.get(src!)).status()).toBe(404);
+  page.once("dialog", (d) => d.dismiss());
+  await button(page, "Удалить персонажа").click();
+  await expect(hero).toBeVisible();
+  page.once("dialog", (d) => d.accept());
+  await button(page, "Удалить персонажа").click();
+  await expect(page.getByText("Здесь появятся ваши герои")).toBeVisible();
+  await page.reload();
+  await expect(hero).toHaveCount(0);
 });
 
 test("Переходы между комнатами и героями не показывают форму входа", async ({

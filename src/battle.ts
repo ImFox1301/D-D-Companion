@@ -60,6 +60,9 @@ export type Battle = import("./checks").Gate & {
   fighters: Fighter[];
   opening?: "heroes" | "monsters" | "outcome" | "none";
   closedAt?: number;
+  resolution?: "victory" | "defeat";
+  endsAt?: number;
+  rollFeedback?: { total: number; passed: boolean; label: string };
   round: number;
   index: number;
   request?: {

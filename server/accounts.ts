@@ -1,3 +1,4 @@
+import { characterService } from "./characters.js";
 import { roomService } from "./rooms.js";
 import type { Server } from "socket.io";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -128,6 +129,7 @@ export async function accounts(
       cookie?.match(/(?:^|; *)md_session=([a-f0-9]{64})(?:;|$)/)?.[1] ?? "",
     );
   const rooms = await roomService(app, io, q, run, ticketFrom);
+  const manageCharacter = await characterService(app, q, run, ticketFrom);
   const limits = new Map<string, { until: number; count: number }>();
   function throttle(key: string, max: number) {
     const now = Date.now();
@@ -321,6 +323,15 @@ export async function accounts(
         [uid],
       )
     ).map((r) => r.data);
+    if (path === "character") {
+      const changedRooms = await manageCharacter(uid, characters, b);
+      return {
+        user: { id: uid, login: user.login, admin: user.admin },
+        draft,
+        characters,
+        changedRooms,
+      };
+    }
     if (path !== "me" && !auth) {
       requireValue(
         characters.length < 20,
@@ -400,6 +411,7 @@ export async function accounts(
     "save",
     "reroll",
     "characters",
+    "character",
   ]) {
     app.route({
       url: "/api/" + path,
@@ -409,7 +421,8 @@ export async function accounts(
           : path === "admin" || path === "rooms" || path === "sets"
             ? ["GET", "POST"]
             : "POST",
-      bodyLimit: path === "sets" ? 3200000 : 32768,
+      bodyLimit:
+        path === "sets" ? 3200000 : path === "character" ? 190000 : 32768,
       handler: async (req, reply) => {
         reply.header("Cache-Control", "no-store");
         if (req.method === "POST")
@@ -425,8 +438,11 @@ export async function accounts(
           try {
             const result = await handle(path, req, reply);
             await q("COMMIT");
-            if (path === "sets" && "changedRooms" in result)
-              for (const id of result.changedRooms)
+            if (
+              (path === "sets" || path === "character") &&
+              "changedRooms" in result
+            )
+              for (const id of result.changedRooms ?? [])
                 await rooms.notify(id).catch((err) => app.log.error(err));
             if (
               path === "rooms" &&

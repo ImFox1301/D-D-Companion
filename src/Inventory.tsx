@@ -291,7 +291,7 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
         <div className="pile">
           <section>
             <div className="row identity">
-              <Portrait race={h.race} />
+              <Portrait race={h.race} photo={h.photo} />
               <div>
                 <b>{fullName(h)}</b>
                 <div className="summary">

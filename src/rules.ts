@@ -151,7 +151,10 @@ export function sheet(c: Choices, rolls: number[]) {
     });
   return { ...c, level: 1, values, hp, ac, items, attacks };
 }
-export type Character = ReturnType<typeof sheet> & { id: string };
+export type Character = ReturnType<typeof sheet> & {
+  id: string;
+  photo?: string;
+};
 export type Profile = {
   user: { id: string; login: string; admin: boolean };
   characters: Character[];

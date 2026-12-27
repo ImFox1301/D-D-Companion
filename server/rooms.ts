@@ -103,6 +103,27 @@ export async function roomService(
     await q("BEGIN");
     try {
       for (const room of await economy.expire()) changes.add(room);
+      const due = await q(
+        "SELECT b.id,b.room,b.data,r.master FROM battles b JOIN rooms r ON r.id=b.room WHERE b.data->>'phase'='active' AND (b.data->>'endsAt')::bigint <= $1 FOR UPDATE OF r",
+        [Date.now()],
+      );
+      for (const row of due) {
+        await q("SAVEPOINT finish_battle");
+        try {
+          await room(row.master, {
+            roomId: row.room,
+            action: "battle",
+            op: "finish",
+            id: row.id,
+            revision: row.data.revision,
+          });
+          changes.add(row.room);
+        } catch (error) {
+          await q("ROLLBACK TO SAVEPOINT finish_battle");
+          app.log.error(error);
+        }
+        await q("RELEASE SAVEPOINT finish_battle");
+      }
       const expired = await q(
         "UPDATE seats SET active=false WHERE active AND seen<=now()-interval '60 seconds' RETURNING room,hero",
       );

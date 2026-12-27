@@ -829,6 +829,7 @@ export function Account({ route }: { route: number }) {
             <Rooms
               key={user.id + ":" + route}
               profile={profile}
+              updateProfile={update}
               newHero={() =>
                 run(async () => {
                   update(await api("draft", {}));
@@ -875,7 +876,7 @@ export function Account({ route }: { route: number }) {
                       key={h.id}
                       onClick={() => (location.hash = "catalog=" + h.id)}
                     >
-                      <Portrait race={h.race} />
+                      <Portrait race={h.race} photo={h.photo} />
                       <div>
                         <b>
                           {h.firstName} {h.lastName}

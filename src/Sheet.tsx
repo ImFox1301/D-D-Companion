@@ -1,6 +1,20 @@
 import { Castle, Heart, Shield } from "lucide-react";
 import { type Choices, races, stats, mod, signed, sheet } from "./rules";
-export function Portrait({ race }: { race: Choices["race"] }) {
+export function Portrait({
+  race,
+  photo,
+}: {
+  race: Choices["race"];
+  photo?: string;
+}) {
+  if (photo)
+    return (
+      <img
+        className="avatar"
+        alt="Фото персонажа"
+        src={"/api/portrait/" + photo}
+      />
+    );
   return (
     <span
       className="avatar"
