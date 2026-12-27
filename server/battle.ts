@@ -1,3 +1,5 @@
+import { setupHistory, undoStep } from "./battleHistory.js";
+import { throwDice } from "./roll.js";
 import { spellbook, spellStats } from "../src/magic.js";
 import { advantage } from "../src/battle.js";
 import { slotMax } from "../src/equipment.js";
@@ -46,6 +48,7 @@ export async function battleService(
   await q(
     "CREATE UNIQUE INDEX IF NOT EXISTS live_battle ON battles(room) WHERE data->>'phase'='active'",
   );
+  await setupHistory(q);
   return async function battle(
     room: string,
     uid: string,
@@ -81,6 +84,16 @@ export async function battleService(
           }
         }
       }
+    if (!cmd && master) {
+      const live = rows.find((b) => b.phase === "active");
+      if (live) {
+        const [last] = await q(
+          "SELECT label FROM battle_steps WHERE battle=$1 ORDER BY revision DESC LIMIT 1",
+          [live.id],
+        );
+        live.undoLabel = last?.label;
+      }
+    }
     if (!cmd)
       return rows
         .filter(
@@ -207,7 +220,14 @@ export async function battleService(
       "Состояние боя изменилось",
       409,
     );
-    if (op === "announce" || op === "withdraw") {
+    if (op === "undo") {
+      owner();
+      check(b.phase === "active", "Бой не идёт", 409);
+      const label = await undoStep(q, room, b);
+      await log(room, "Отменено · " + label);
+      return [];
+    }
+    if (op === "announce" || (op === "withdraw" && b.phase === "draft")) {
       owner();
       check(
         b.phase === "draft" &&
@@ -249,6 +269,7 @@ export async function battleService(
       b!.actions = ["*"];
       b!.bonus =
         f.hp > 0 && f.bonus && (!f.user || !member(f.id)?.bag.windUsed);
+      delete b!.turnMode;
       delete b!.request;
       delete b!.pending;
     }
@@ -481,6 +502,7 @@ export async function battleService(
         });
         delete b.request;
         delete b.pending;
+        delete b.turnMode;
         await q("UPDATE battles SET data=$1 WHERE room=$2 AND id=$3", [
           JSON.stringify(b),
           room,
@@ -493,43 +515,7 @@ export async function battleService(
       note = "Бой отменён · " + b.title;
     } else {
       check(b.phase === "active", "Бой не начат");
-      if (op === "finish") {
-        owner();
-        b.phase = "done";
-        note = "Бой завершён · " + b.title;
-      } else if (op === "adjust") {
-        owner();
-        check(
-          target &&
-            Number.isInteger(cmd.delta) &&
-            cmd.delta &&
-            Math.abs(cmd.delta) <= 999,
-        );
-        health(target, cmd.delta);
-        note = target.name + " · коррекция " + signed(cmd.delta) + " ОЗ";
-      } else if (op === "move") {
-        owner();
-        check(target && [1, -1].includes(cmd.direction) && !b.pending);
-        const from = units.indexOf(target),
-          to = from + cmd.direction;
-        check(units[to]);
-        units.splice(from, 1);
-        units.splice(to, 0, target);
-        b.index = units.indexOf(actor);
-        note = "Изменена очередь · " + target.name;
-      } else if (op === "reaction") {
-        check(
-          target &&
-            controls(target) &&
-            target.hp &&
-            target.reaction &&
-            !target.dead,
-          "Реакция недоступна",
-          403,
-        );
-        target.reaction = false;
-        note = target.name + " · реакция";
-      } else if (op === "request") {
+      if (op === "request") {
         check(
           actor.user && controls(actor) && actor.hp && !b.pending && !b.request,
           "Недоступно",
@@ -583,12 +569,73 @@ export async function battleService(
           attack: action === "attack" ? cmd.attack : undefined,
           mode:
             action === "attack" || action === "cast"
-              ? advantage(b, actor)
+              ? !b.turnMode && advantage(b, actor)
                 ? "adv"
-                : cmd.mode
+                : (b.turnMode ?? "normal")
               : undefined,
         };
         note = actor.name + " · ожидается бросок мастера";
+
+        if (cmd.digital === true) op = "resolve";
+      }
+      const digital = op === "resolve";
+      if (op === "request") {
+        // The player opted for a physical roll recorded by the master.
+      } else if (op === "mode") {
+        owner();
+        check(
+          actor.user &&
+            !b.pending &&
+            ["normal", "adv", "dis"].includes(cmd.mode),
+        );
+        b.turnMode = cmd.mode;
+        if (b.request && b.request.mode) b.request.mode = cmd.mode;
+        note =
+          actor.name +
+          " · " +
+          (
+            {
+              adv: "преимущество",
+              dis: "помеха",
+              normal: "обычный бросок",
+            } as Record<string, string>
+          )[cmd.mode];
+      } else if (op === "finish") {
+        owner();
+        b.phase = "done";
+        note = "Бой завершён · " + b.title;
+      } else if (op === "adjust") {
+        owner();
+        check(
+          target &&
+            Number.isInteger(cmd.delta) &&
+            cmd.delta &&
+            Math.abs(cmd.delta) <= 999,
+        );
+        health(target, cmd.delta);
+        note = target.name + " · коррекция " + signed(cmd.delta) + " ОЗ";
+      } else if (op === "move") {
+        owner();
+        check(target && [1, -1].includes(cmd.direction) && !b.pending);
+        const from = units.indexOf(target),
+          to = from + cmd.direction;
+        check(units[to]);
+        units.splice(from, 1);
+        units.splice(to, 0, target);
+        b.index = units.indexOf(actor);
+        note = "Изменена очередь · " + target.name;
+      } else if (op === "reaction") {
+        check(
+          target &&
+            controls(target) &&
+            target.hp &&
+            target.reaction &&
+            !target.dead,
+          "Реакция недоступна",
+          403,
+        );
+        target.reaction = false;
+        note = target.name + " · реакция";
       } else if (op === "withdraw") {
         check(
           master || (controls(actor) && actor.hp && !b.pending),
@@ -606,7 +653,16 @@ export async function battleService(
         next();
         note = actor.name + " · конец хода";
       } else {
-        if (op !== "manual") owner();
+        if (digital) {
+          check(actor.user && controls(actor), "Не ваш ход", 403);
+          check(
+            !actor.hp || b.pending || b.request,
+            "Сначала выберите действие",
+            409,
+          );
+          op = !actor.hp ? "death" : b.pending ? "damage" : b.request!.op;
+          cmd = {};
+        } else if (op !== "manual") owner();
         else
           check(controls(actor) && !b.request && !b.pending, "Не ваш ход", 403);
         if (actor.user && actor.hp && !b.pending && op !== "manual") {
@@ -621,7 +677,8 @@ export async function battleService(
         }
         check(!actor.dead && !actor.stable, "Участник пропускает ход");
         if (!actor.hp) {
-          owner();
+          if (digital) cmd.roll = die();
+          else owner();
           check(
             op === "death" &&
               actor.user &&
@@ -641,6 +698,8 @@ export async function battleService(
           const p = b.pending,
             t = units.find((x) => x.id === p.target)!;
           check(op === "damage" && t && !t.dead, "Ожидается урон");
+          if (digital && !/^\d+$/.test(p.formula))
+            cmd.rolls = throwDice(p.formula);
           const total = /^\d+$/.test(p.formula)
             ? Number(p.formula)
             : rolled(p.formula, cmd.rolls);
@@ -653,7 +712,10 @@ export async function battleService(
             " · " +
             Math.max(total, 0) +
             (p.heal ? " лечения · " : " урона · ") +
-            p.name;
+            p.name +
+            (Array.isArray(cmd.rolls) && cmd.rolls.length
+              ? " · кости " + cmd.rolls.join(" + ")
+              : "");
           delete b.pending;
           spent();
         } else if (op === "cast") {
@@ -675,6 +737,8 @@ export async function battleService(
           const d20 = (v: number) => Number.isInteger(v) && v >= 1 && v <= 20;
           note = actor.name + " · " + spell.name + " → " + target.name;
           if (spell.kind === "attack") {
+            if (digital)
+              cmd.rolls = cmd.mode === "normal" ? [die()] : [die(), die()];
             check(
               Array.isArray(cmd.rolls) &&
                 cmd.rolls.every(d20) &&
@@ -695,6 +759,7 @@ export async function battleService(
                 : " · промах");
             if (lands && spell.id === "shock") target.reaction = false;
           } else if (spell.kind === "save") {
+            if (digital) cmd.roll = die();
             check(d20(cmd.roll), "Введите к20 спасброска");
             const save =
               cmd.roll + (book.get(target.monster!)?.dexSave ?? target.dex);
@@ -726,7 +791,9 @@ export async function battleService(
             };
           else spent();
         } else if (op === "attack") {
-          if (advantage(b, actor)) cmd.mode = "adv";
+          if (advantage(b, actor) && !b.turnMode) cmd.mode = "adv";
+          if (digital)
+            cmd.rolls = cmd.mode === "normal" ? [die()] : [die(), die()];
           const a = actor.attacks[cmd.attack];
           check(
             Number.isInteger(cmd.attack) &&
@@ -780,6 +847,7 @@ export async function battleService(
         } else if (op === "bonus") {
           check(b.bonus, "Бонусное действие недоступно");
           if (actor.user) {
+            if (digital) cmd.roll = randomInt(1, 11);
             check(
               Number.isInteger(cmd.roll) && cmd.roll >= 1 && cmd.roll <= 10,
               "Введите к10",
@@ -796,7 +864,9 @@ export async function battleService(
           b.bonus = false;
           note =
             actor.name +
-            (actor.user ? " · Второе дыхание" : " · бонусное действие");
+            (actor.user
+              ? " · Второе дыхание · к10 → " + cmd.roll
+              : " · бонусное действие");
           spent();
         } else if (op === "use") {
           check(
@@ -810,6 +880,8 @@ export async function battleService(
           const m = member(actor.id)!,
             recipient = member(target.id)!;
           check(catalog.some((i) => i.id === cmd!.item && i.usable));
+          const count = catalog.find((i) => i.id === cmd!.item)?.dice;
+          if (digital && count) cmd.roll = throwDice(count + "к4")[0];
           const event = m.bag.finds?.[cmd.item]?.at(-1)?.event;
           const slots = recipient.bag.slots;
           await use(actor.user, {
@@ -823,7 +895,13 @@ export async function battleService(
           b.undo[target.id].slots += recipient.bag.slots - slots;
           health(target, recipient.hp - target.hp);
           b.actions = [];
-          note = actor.name + " · использован предмет";
+          note =
+            actor.name +
+            " · " +
+            catalog.find((i) => i.id === cmd!.item)?.name +
+            " → " +
+            target.name +
+            (count ? " · кости " + cmd.roll : "");
           spent();
         } else if (op === "manual") {
           check(b.actions.length);
@@ -839,6 +917,12 @@ export async function battleService(
             [f.hp, f.dead, room, f.id],
           );
     }
+    if (
+      ["attack", "cast"].includes(op) &&
+      Array.isArray(cmd.rolls) &&
+      cmd.rolls.length === 2
+    )
+      note += " · к20: " + cmd.rolls.join(" / ");
     b.last = note;
     b.revision++;
     if (["done", "cancelled"].includes(b.phase)) {

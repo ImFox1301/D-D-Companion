@@ -494,24 +494,35 @@ test("Бестиарий, бой, очередь и отдых", async ({ page: 
     await runCheck("roll", { heroId, rolls: [1] });
     expect((await runCheck("finish")).battles[0].phase).toBe("active");
     await button(player, /Идёт бой/).click();
-    await expect(player.locator(".compactUnit")).toHaveCount(3);
+    await expect(player.locator(".playerTurn .unit")).toHaveCount(3);
     await capture(player, "player-battle");
     await expect(master.locator(".unit")).toHaveCount(3);
     await capture(master, "battle");
     await button(master, "Изменить бой").click();
     await master.getByPlaceholder("Засада на мосту").fill("Ночная охота");
     await button(master, "Сохранить изменения").click();
-    await expect(player.getByText("Ночная охота")).toBeVisible();
+    await expect(
+      player.getByText("Ночная охота", { exact: true }),
+    ).toBeVisible();
     if (await master.locator(".turn").getByText(/Эрик/).count()) {
-      await button(player, "Выбрать атаку").click();
+      await button(player, "Атака за столом").click();
     }
+    await button(master, "Сгенерировать бросок").click();
+    await expect(field(master, "d20")).toHaveValue(/^(?:[1-9]|1\d|20)$/);
     await field(master, "d20").fill("20");
     await button(master, "Проверить попадание").click();
     await expect(button(master, "Нанести урон")).toBeVisible();
     await expect(button(player, "Нанести урон")).toHaveCount(0);
+    await button(master, "Сгенерировать бросок").click();
+    await expect(field(master, "dice").first()).toHaveValue(/^[1-9]/);
+    await button(master, "Нанести урон").click();
+    await expect(master.locator(".combatResult")).toContainText("урона");
+    await button(master, "Отменить последнее действие").click();
+    await expect(button(master, "Нанести урон")).toBeVisible();
+    await expect(button(player, "Отменить последнее действие")).toHaveCount(0);
     await button(master, "Отменить бой").click();
     await button(master, "Вернуть в планы").click();
-    await expect(player.locator(".compactUnit")).toHaveCount(0);
+    await expect(player.locator(".playerTurn .unit")).toHaveCount(0);
     await button(master, "Обзор").click();
     await button(master, "Короткий отдых").click();
     await button(master, "Подтвердить отдых").click();
@@ -572,10 +583,10 @@ test("Решение за столом открывает битву в горо
         .getByText(/Гоблин/)
         .count()
     )
-      await button(master, "Завершить ход").click();
+      await button(master, "Закончить ход").click();
     await button(player, "Магия").click();
     await field(player, "spell").selectOption("missile");
-    await button(player, "Выбрать заклинание").click();
+    await button(player, "Заклинание за столом").click();
     await button(master, "Применить заклинание").click();
     await field(master, "dice").fill("3");
     await button(master, "Нанести урон").click();
@@ -729,6 +740,88 @@ test("Повторная попытка взлома, расход набора 
     await button(master, "Отменить событие").click();
     await button(master, "Удалить навсегда").click();
     await expect(master.getByText("Взлом сундука")).toHaveCount(0);
+  } finally {
+    await player.close();
+  }
+});
+test("Бросок игрока с преимуществом, атака в браузере и отмена хода", async ({
+  page: master,
+  browser,
+}, info) => {
+  test.setTimeout(60000);
+  const player = await browser.newPage({
+    viewport:
+      info.project.name === "mobile"
+        ? { width: 375, height: 812 }
+        : { width: 1280, height: 800 },
+  });
+  try {
+    await register(master);
+    const { id: roomId } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Крепость",
+      private: false,
+    });
+    await join(player, roomId, "Эрик");
+    await Promise.all([player, master].map((p) => p.goto("/#room=" + roomId)));
+    await button(master, "События").click();
+    await field(master, "title").fill("Отыскать следы");
+    await button(master, "Сохранить черновик").click();
+    await button(master, "Начать проверку").click();
+    await master.getByLabel("С преимуществом", { exact: true }).click();
+    await expect(
+      master.getByLabel("С преимуществом", { exact: true }),
+    ).toBeChecked();
+    await button(player, /Идёт проверка/).click();
+    await expect(player.locator(".rollInfo")).toContainText("С преимуществом");
+    await button(player, "Пройти проверку").click();
+    await expect(master.locator(".participant .result")).toContainText(
+      "Два броска",
+    );
+    await expect(button(player, "Пройти проверку")).toHaveCount(0);
+    await button(master, /Завершить проверку/).click();
+    await expect(button(master, /Завершить проверку/)).toHaveCount(0);
+    const id = randomUUID();
+    await post(master, "rooms", {
+      roomId,
+      action: "battle",
+      op: "save",
+      id,
+      monsters: ["ogre"],
+      title: "Схватка",
+    });
+    await post(master, "rooms", {
+      roomId,
+      action: "battle",
+      op: "start",
+      id,
+      revision: 0,
+      exclude: [],
+    });
+    await expect(master.locator(".unit")).toHaveCount(2);
+    if (await master.locator(".turn").getByText(/Огр/).count())
+      await button(master, "Закончить ход").click();
+    await expect(master.locator(".unit.turn")).toContainText("Эрик");
+
+    await expect(player.locator(".unit.turn")).toContainText("Эрик");
+    await expect(button(player, "Закончить ход")).toHaveCount(0);
+    await master.getByLabel("Бросок атаки игрока").selectOption("adv");
+    await expect(player.getByText(/С преимуществом · 2к20/)).toBeVisible();
+    await capture(player, "player-digital");
+    await button(player, "Бросить на попадание").click();
+    await expect(master.locator(".combatResult")).toContainText("против КД");
+    await button(master, "Отменить последнее действие").click();
+    await expect(button(player, "Бросить на попадание")).toBeVisible();
+    await button(player, "Атака за столом").click();
+    await field(master, "d20").first().fill("20");
+    await field(master, "d20").last().fill("1");
+    await button(master, "Проверить попадание").click();
+    await button(player, "Рассчитать урон").click();
+    await expect(master.locator(".combatResult")).toContainText("урона");
+    await button(master, "Закончить ход").click();
+    await expect(master.locator(".unit.turn")).toContainText("Огр");
+    await button(master, "Отменить последнее действие").click();
+    await expect(master.locator(".unit.turn")).toContainText("Эрик");
   } finally {
     await player.close();
   }

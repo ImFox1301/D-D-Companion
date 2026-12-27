@@ -22,6 +22,7 @@ export type Spec = Gate & {
   failure?: Outcome;
   title: string;
   description: string;
+  advantage?: boolean;
   formula: string;
   stat: number;
   dc: number | null;
@@ -37,6 +38,7 @@ export type Participant = {
   name: string;
   modifier: number;
   rolls?: number[];
+  attempts?: number[][];
   order?: number;
   total?: number;
   story?: string;
@@ -66,6 +68,7 @@ export type Challenge = Spec & {
   attempts?: Attempt[];
   token?: string;
   revision?: number;
+  rollStart?: number;
   result?: string;
   closedAt?: number;
   id: string;

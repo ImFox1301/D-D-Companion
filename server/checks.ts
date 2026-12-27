@@ -1,3 +1,4 @@
+import { throwDice } from "./roll.js";
 import { randomUUID } from "node:crypto";
 import { gates } from "./gates.js";
 import type { Query } from "./accounts.js";
@@ -79,11 +80,20 @@ export async function checkService(
       const { op, id } = cmd;
       const gate = await gates(q, room, members, catalog);
       check(typeof id === "string" && uuid.test(id));
-      check(master, "Только мастер управляет событиями", 403);
+      check(
+        master || op === "rollSelf",
+        "Только мастер управляет событиями",
+        403,
+      );
       let c = rows.find((v) => v.id === id);
       if (c && cmd.revision !== undefined)
         check(
-          cmd.revision === (c.revision ?? 0),
+          cmd.revision === (c.revision ?? 0) ||
+            (op === "rollSelf" &&
+              Number.isInteger(cmd.revision) &&
+              c.rollStart !== undefined &&
+              cmd.revision >= c.rollStart &&
+              cmd.revision < (c.revision ?? 0)),
           "Событие уже изменилось. Обновите карточку",
           409,
         );
@@ -238,6 +248,7 @@ export async function checkService(
           title: s.title.trim(),
           description: s.description,
           stat: s.stat,
+          advantage: s.mode !== "story" && s.advantage === true,
           formula: formula.formula,
           dc: s.mode === "story" ? null : s.dc,
           mode: !s.private && s.mode === "individual" ? "group" : s.mode,
@@ -328,7 +339,17 @@ export async function checkService(
           );
           c.queued = !c.participants.length;
           c.phase = "active";
-        } else if (op === "roll") {
+        } else if (op === "advantage") {
+          check(
+            c.phase === "active" &&
+              c.mode !== "story" &&
+              !c.participants.some((p) => p.total !== undefined) &&
+              typeof cmd.enabled === "boolean",
+            "Измените преимущество до первого броска",
+            409,
+          );
+          c.advantage = cmd.enabled;
+        } else if (op === "roll" || op === "rollSelf") {
           check(
             c.mode !== "story" && c.phase === "active",
             "Проверка закрыта",
@@ -342,15 +363,38 @@ export async function checkService(
             409,
           );
           check(p.total === undefined, "Бросок уже записан", 409);
-          const sum = rolled(c.formula, cmd.rolls);
+          const digital = op === "rollSelf";
+          if (digital)
+            check(
+              !master &&
+                p.userId === uid &&
+                cmd.revision !== undefined &&
+                !cmd.rolls,
+              "Бросок доступен только исполнителю",
+              403,
+            );
+          const formula = c.formula;
+          const attempts = digital
+            ? Array.from({ length: c.advantage ? 2 : 1 }, () =>
+                throwDice(formula),
+              )
+            : c.advantage
+              ? [cmd.rolls, cmd.second]
+              : [cmd.rolls];
           check(
-            sum !== null,
+            attempts.every((values) => rolled(formula, values) !== null),
             "Введите сумму по каждой группе костей без бонуса",
           );
+          const best = attempts.reduce((a, b) =>
+            rolled(formula, b)! > rolled(formula, a)! ? b : a,
+          );
+          if (c.advantage) p.attempts = attempts;
+          const sum = rolled(formula, best);
+          check(sum !== null);
           p.order =
             1 + c.participants.filter((v) => v.total !== undefined).length;
           delete c.queued;
-          p.rolls = cmd.rolls;
+          p.rolls = best;
           p.total = sum + p.modifier;
           if (c.dc !== null) p.passed = p.total >= c.dc;
         } else if (op === "finish" && c.mode === "story") {
@@ -596,11 +640,18 @@ export async function checkService(
         if (["done", "cancelled"].includes(c.phase)) c.closedAt = Date.now();
         const waiting = c.queued;
         if (c.phase !== "active") delete c.queued;
-        if ((c.participants.length || waiting) && op !== "roll")
+        if (
+          (c.participants.length || waiting) &&
+          op !== "roll" &&
+          op !== "rollSelf"
+        )
           await log(
             room,
             (
               {
+                advantage: c.advantage
+                  ? "Проверка с преимуществом"
+                  : "Обычная проверка",
                 start: waiting ? "Открыто событие" : "Начата проверка",
                 assign: "Исполнитель · " + c.participants[0]?.name,
                 finish:
@@ -623,6 +674,9 @@ export async function checkService(
                 ? " · использованные вещи сохранены"
                 : ""),
           );
+        // Concurrent party rolls share a revision until the attempt or rules change.
+        if (op === "roll" || op === "rollSelf") c.rollStart ??= c.revision ?? 0;
+        else delete c.rollStart;
         c.revision = (c.revision ?? 0) + 1;
         if (op === "reset") {
           c.phase = "draft";

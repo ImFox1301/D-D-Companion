@@ -135,7 +135,59 @@ it("проверяет права и броски, показывает част
     expect(
       parallel.challenges.filter((c: any) => c.phase === "active"),
     ).toHaveLength(2);
+    const shared = parallel.challenges.find((c: any) => c.id === second);
+    await Promise.all(
+      [a, b].map((who) =>
+        act(who, "rollSelf", {
+          id: second,
+          heroId: who.h.id,
+          revision: shared.revision,
+        }),
+      ),
+    );
+    const party = (await run(master, "read")).challenges.find(
+      (c: any) => c.id === second,
+    );
+    expect(
+      party.participants.every((p: any) => Number.isInteger(p.total)),
+    ).toBe(true);
     await act(master, "reset", { id: second });
+    await act(master, "save", {
+      id: second,
+      spec: { ...spec, advantage: true },
+    });
+    const extra = (
+      await act(master, "start", { id: second, heroId: a.h.id })
+    ).challenges.find((c: any) => c.id === second);
+    const autoRoll = { id: second, revision: extra.revision, heroId: a.h.id };
+    await act(b, "rollSelf", autoRoll, 403);
+    await act(a, "rollSelf", { ...autoRoll, rolls: [12, 4] }, 403);
+    const automatic = (await act(a, "rollSelf", autoRoll)).challenges.find(
+      (c: any) => c.id === second,
+    ).participants[0];
+    expect(automatic.attempts).toHaveLength(2);
+    expect(automatic.total).toBe(
+      Math.max(
+        ...automatic.attempts.map((v: number[]) => rolled(spec.formula, v)!),
+      ) + automatic.modifier,
+    );
+    await act(a, "rollSelf", autoRoll, 409);
+    await act(master, "reset", { id: second });
+    await act(master, "start", { id: second, heroId: a.h.id });
+    const physical = (
+      await act(master, "roll", {
+        id: second,
+        heroId: a.h.id,
+        rolls: [3, 1],
+        second: [12, 2],
+      })
+    ).challenges.find((c: any) => c.id === second);
+    expect(physical.participants[0].rolls).toEqual([12, 2]);
+    await act(master, "reset", { id: second });
+    await act(master, "save", {
+      id: second,
+      spec: { ...spec, private: false, formula: "1к20", mode: "group" },
+    });
     const hidden = await run(b, "read");
     expect(hidden.challenges[0].title).toBe("Секрет");
     expect(JSON.stringify(hidden)).not.toContain("Успешный исход");
@@ -652,6 +704,57 @@ it("проверяет цепочки событий, ход боя, откат 
         await step("end");
       expect(battle.fighters[battle.index].id).toBe(id);
     }
+    await step("undo", {}, master, 409);
+    await run(a, "previewRoll", { formula: "1к20" }, 403);
+    const preview = await run(master, "previewRoll", { formula: "2к6+1к4+4" });
+    expect(rolled("2к6+1к4+4", preview.values)).not.toBeNull();
+    expect((await run(master, "read")).battles[0].revision).toBe(
+      battle.revision,
+    );
+    const firstActor = battle.fighters[battle.index].id;
+    await step("end");
+    await step("end");
+    await step("undo", {}, a, 403);
+    await step("undo");
+    await step("undo");
+    expect(battle.fighters[battle.index].id).toBe(firstActor);
+    expect(battle.round).toBe(1);
+    expect(battle.undoLabel).toBeUndefined();
+    await turn(a.h.id);
+    const potions = async () =>
+      (await run(a, "read")).members.find((m: any) => m.userId === a.uid).bag
+        .items.healing ?? 0;
+    const firstTransfer = await run(a, "economy", {
+      id: randomUUID(),
+      op: "transfer",
+      userId: b.uid,
+      item: "healing",
+      qty: 1,
+      battleRevision: battle.revision,
+    });
+    battle = firstTransfer.battles[0];
+    expect(await potions()).toBe(0);
+    await step("undo");
+    expect(await potions()).toBe(1);
+    await step("mode", { mode: "adv" }, a, 403);
+    await step("mode", { mode: "dis" });
+    await step(
+      "request",
+      {
+        actionType: "attack",
+        target: wolves[0].id,
+        attack: 0,
+        digital: true,
+        mode: "adv",
+        rolls: [90, 91],
+      },
+      a,
+    );
+    expect(battle.last).toContain("к20:");
+    expect(battle.last).not.toContain("90");
+    await step("undo");
+    expect(battle.turnMode).toBe("dis");
+    await step("undo");
     await turn(wolves[0].id);
     await run(
       a,
@@ -674,6 +777,11 @@ it("проверяет цепочки событий, ход боя, откат 
     const revision = battle.revision;
     await step("damage", { rolls: [4] });
     await step("damage", { revision, rolls: [4] }, master, 409);
+    await step("undo");
+    expect(battle.pending?.critical).toBe(true);
+    expect(battle.fighters.find((f) => f.id === a.h.id)?.hp).toBe(a.h.hp);
+    await step("undo", { revision }, master, 409);
+    await step("damage", { rolls: [4] });
     await turn(a.h.id);
     await step(
       "request",
@@ -681,6 +789,14 @@ it("проверяет цепочки событий, ход боя, откат 
       a,
     );
     await step("use", { roll: 2 }, a, 403);
+    await step("use", { roll: 2 });
+    await step("undo");
+    expect(
+      (await run(a, "read")).members.find((m: any) => m.userId === a.uid).bag
+        .items.healing,
+    ).toBe(1);
+    await step("resolve", { roll: 999 }, a);
+    await step("undo");
     await step("use", { roll: 2 });
     expect(battle.fighters.find((f) => f.id === a.h.id)?.hp).toBe(a.h.hp - 2);
     await turn(b.h.id);
@@ -706,6 +822,20 @@ it("проверяет цепочки событий, ход боя, откат 
     await step("cast", {}, b, 403);
     await step("cast");
     expect(await slots()).toBe(1);
+    await step("damage", { rolls: [3] });
+    await step("undo");
+    await step("undo");
+    expect(await slots()).toBe(2);
+    expect(battle.request?.spell).toBe("missile");
+    await step("resolve", {}, a, 403);
+    await step("resolve", {}, b);
+    expect(await slots()).toBe(1);
+    const oldTarget = battle.fighters.find((f) => f.id === wolves[1].id)!.hp;
+    await step("resolve", { rolls: [999] }, b);
+    expect(battle.fighters.find((f) => f.id === wolves[1].id)!.hp).toBeLessThan(
+      oldTarget,
+    );
+    await step("undo");
     await step("damage", { rolls: [3] });
     await turn(b.h.id);
     await step("request", { ...cast, spell: "fire" }, b);

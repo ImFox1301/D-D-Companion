@@ -1,3 +1,5 @@
+import { recordStep } from "./battleHistory.js";
+import { throwDice } from "./roll.js";
 import { gates } from "./gates.js";
 import { battleService } from "./battle.js";
 import { rest } from "./rest.js";
@@ -184,6 +186,10 @@ export async function roomService(
           [id],
         )
       ).length > 0;
+    if (a === "previewRoll") {
+      check(master && fighting, "Только для мастера в бою", 403);
+      return { values: throwDice(b.formula) };
+    }
     if (fighting) {
       check(
         !(
@@ -486,6 +492,12 @@ export async function roomService(
         )
       : [];
     check(a !== "economy" || visible, "Нет доступа", 403);
+    const saveStep =
+      fighting &&
+      ((a === "battle" && b.op !== "undo") ||
+        (a === "economy" && ["transfer", "accept"].includes(b.op)))
+        ? await recordStep(q, id, b)
+        : undefined;
     const inventory = visible
       ? await economy.snapshot(
           id,
@@ -587,6 +599,7 @@ export async function roomService(
           autoStart,
         )
       : [];
+    await saveStep?.();
     if (a === "battle" && b.op !== "finish")
       return room(uid, { action: "read", roomId: id });
     const challenges = visible

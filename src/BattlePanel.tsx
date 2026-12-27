@@ -1,3 +1,5 @@
+import { api } from "./api";
+import { Dices, SkipForward, Undo2 } from "lucide-react";
 import { Icon } from "./ItemArt";
 import { spellbook, spellStats } from "./magic";
 import { advantage } from "./battle";
@@ -550,6 +552,12 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
     </div>
   );
 }
+function digital(e: React.FormEvent<HTMLFormElement>) {
+  return (
+    (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
+    "digital"
+  );
+}
 function Turn({ room, b, uid, send, book }: Playing) {
   const actor = b.fighters[b.index],
     master = room.role === "master",
@@ -564,8 +572,10 @@ function Turn({ room, b, uid, send, book }: Playing) {
   const choices = actor.attacks
     .map((a, i) => ({ ...a, i }))
     .filter((a) => canAttack(b, a));
-  const opening = advantage(b, actor);
-  const [mode, set] = useState(req?.mode ?? (opening ? "adv" : "normal"));
+  const opening = advantage(b, actor) && !b.turnMode;
+  const [mode, set] = useState(
+    req?.mode ?? b.turnMode ?? (opening ? "adv" : "normal"),
+  );
   const target = b.fighters.find(
     (f) => f.id === (b.pending?.target ?? req?.target),
   );
@@ -586,6 +596,38 @@ function Turn({ room, b, uid, send, book }: Playing) {
         ? "cast"
         : "use",
   );
+  const [generated, fill] = useState({ key: 0, values: [] as number[] });
+  const [rolling, setRolling] = useState(false);
+  const [issue, warn] = useState("");
+  const generate = (formula: string) => (
+    <>
+      <button
+        type="button"
+        className="rollPreview"
+        disabled={rolling}
+        onClick={async () => {
+          setRolling(true);
+          warn("");
+          try {
+            const data = await api<{ values: number[] }>("rooms", {
+              roomId: room.id,
+              action: "previewRoll",
+              formula,
+            });
+            fill({ key: generated.key + 1, values: data.values });
+          } catch (e) {
+            warn((e as Error).message);
+          } finally {
+            setRolling(false);
+          }
+        }}
+      >
+        <Dices />
+        Сгенерировать бросок
+      </button>
+      {issue && <p role="alert">{issue}</p>}
+    </>
+  );
   const currentMonster = book.find((m) => m.id === actor.monster);
   return (
     <>
@@ -597,34 +639,63 @@ function Turn({ room, b, uid, send, book }: Playing) {
           </p>
         </>
       )}
-      {mine && actor.hp > 0 && !req && !b.pending && b.actions.length > 0 && (
-        <div className="combatActions">
-          {choices.length > 0 && targets.length > 0 && (
-            <button
-              aria-pressed={action === "attack"}
-              onClick={() => chooseAction("attack")}
+      {master &&
+        actor.user &&
+        actor.hp > 0 &&
+        !b.pending &&
+        b.actions.length > 0 && (
+          <label>
+            Бросок атаки игрока
+            <select
+              value={mode}
+              onChange={(e) => run("mode", { mode: e.target.value })}
             >
-              Атака
-            </button>
-          )}
-          {spells.length > 0 && (
-            <button
-              aria-pressed={action === "cast"}
-              onClick={() => chooseAction("cast")}
-            >
-              Магия
-            </button>
-          )}
-          {potions.length > 0 && (
-            <button
-              aria-pressed={action === "use"}
-              onClick={() => chooseAction("use")}
-            >
-              Предмет
-            </button>
-          )}
-        </div>
+              <option value="normal">Обычный</option>
+              <option value="adv">С преимуществом</option>
+              <option value="dis">С помехой</option>
+            </select>
+          </label>
+        )}
+      {mine && mode !== "normal" && !b.pending && (
+        <p>{mode === "adv" ? "С преимуществом" : "С помехой"} · 2к20</p>
       )}
+      {mine &&
+        actor.hp > 0 &&
+        !req &&
+        !b.pending &&
+        b.actions.length > 0 &&
+        [
+          choices.length && targets.length,
+          spells.length,
+          potions.length,
+        ].filter(Boolean).length > 1 && (
+          <div className="combatActions">
+            {choices.length > 0 && targets.length > 0 && (
+              <button
+                aria-pressed={action === "attack"}
+                onClick={() => chooseAction("attack")}
+              >
+                Атака
+              </button>
+            )}
+            {spells.length > 0 && (
+              <button
+                aria-pressed={action === "cast"}
+                onClick={() => chooseAction("cast")}
+              >
+                Магия
+              </button>
+            )}
+            {potions.length > 0 && (
+              <button
+                aria-pressed={action === "use"}
+                onClick={() => chooseAction("use")}
+              >
+                Предмет
+              </button>
+            )}
+          </div>
+        )}
       {currentMonster && master && (
         <details>
           <summary>Карточка противника</summary>
@@ -646,12 +717,24 @@ function Turn({ room, b, uid, send, book }: Playing) {
             >
               <label>
                 Спасбросок от смерти · к20
-                <input type="number" name="death" min={1} max={20} required />
+                <input
+                  key={generated.key}
+                  defaultValue={generated.values[0]}
+                  type="number"
+                  name="death"
+                  min={1}
+                  max={20}
+                  required
+                />
               </label>
+              {generate("1к20")}
               <button>Записать спасбросок</button>
             </form>
           ) : (
-            <p>Спасбросок от смерти · ожидается мастер</p>
+            <button className="primary" onClick={() => run("resolve")}>
+              <Dices />
+              Спасбросок от смерти · к20
+            </button>
           )}
         </>
       ) : b.pending ? (
@@ -664,6 +747,12 @@ function Turn({ room, b, uid, send, book }: Playing) {
                 : "Попадание"}{" "}
             · {target?.name} · {b.pending.formula}
           </p>
+          {mine && (
+            <button className="primary" onClick={() => run("resolve")}>
+              <Dices />
+              {b.pending.heal ? "Рассчитать лечение" : "Рассчитать урон"}
+            </button>
+          )}
           {master && (
             <form
               onSubmit={(e) => {
@@ -672,7 +761,14 @@ function Turn({ room, b, uid, send, book }: Playing) {
               }}
             >
               {b.pending.formula.includes("к") && (
-                <DiceFields formula={b.pending.formula} />
+                <>
+                  <DiceFields
+                    key={generated.key}
+                    generated={generated.values}
+                    formula={b.pending.formula}
+                  />
+                  {generate(b.pending.formula)}
+                </>
               )}
               <button className="primary">
                 {b.pending.heal ? "Вылечить" : "Нанести урон"}
@@ -684,7 +780,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
         <>
           {req && (
             <p>
-              Ожидается мастер ·{" "}
+              {master ? "Выбор игрока" : "Бросок в браузере или за столом"} ·{" "}
               {req.op === "cast"
                 ? spell?.name
                 : req.op === "attack"
@@ -694,6 +790,12 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     : selected?.name}{" "}
               {target && "→ " + target.name}
             </p>
+          )}
+          {mine && req && (
+            <button className="primary" onClick={() => run("resolve")}>
+              <Dices />
+              Выполнить в браузере
+            </button>
           )}
           {spell &&
             owner &&
@@ -713,6 +815,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     });
                   else
                     run("request", {
+                      digital: digital(e),
                       actionType: "cast",
                       spell: key,
                       target: data.get("spellTarget"),
@@ -763,46 +866,37 @@ function Turn({ room, b, uid, send, book }: Playing) {
                   </label>
                 )}
                 {spell.kind === "attack" &&
-                  (mine ? (
-                    <label>
-                      Магическая атака
-                      <select
-                        disabled={opening}
-                        value={mode}
-                        onChange={(e) => set(e.target.value)}
-                      >
-                        <option value="normal">Обычная</option>
-                        <option value="adv">С преимуществом</option>
-                        <option value="dis">С помехой</option>
-                      </select>
-                    </label>
-                  ) : (
-                    Array.from(
-                      { length: mode === "normal" ? 1 : 2 },
-                      (_, i) => (
-                        <label key={i}>
-                          Атака к20{" "}
-                          {mode === "adv"
-                            ? "с преимуществом"
-                            : mode === "dis"
-                              ? "с помехой"
-                              : ""}
-                          <input
-                            required
-                            type="number"
-                            name="magicHit"
-                            min={1}
-                            max={20}
-                          />
-                        </label>
-                      ),
-                    )
-                  ))}
+                  (mine
+                    ? null
+                    : Array.from(
+                        { length: mode === "normal" ? 1 : 2 },
+                        (_, i) => (
+                          <label key={i}>
+                            Атака к20{" "}
+                            {mode === "adv"
+                              ? "с преимуществом"
+                              : mode === "dis"
+                                ? "с помехой"
+                                : ""}
+                            <input
+                              required
+                              type="number"
+                              key={generated.key}
+                              defaultValue={generated.values[i]}
+                              name="magicHit"
+                              min={1}
+                              max={20}
+                            />
+                          </label>
+                        ),
+                      ))}
                 {master && spell.kind === "save" && (
                   <label>
                     Спасбросок цели · к20 без бонуса
                     <input
                       type="number"
+                      key={generated.key}
+                      defaultValue={generated.values[0]}
                       name="save"
                       min={1}
                       max={20}
@@ -813,8 +907,25 @@ function Turn({ room, b, uid, send, book }: Playing) {
                 {spell.kind === "manual" && (
                   <p>Эффект разыгрывается за столом.</p>
                 )}
-                <button disabled={!!spell.level && !owner.bag.slots}>
-                  {master ? "Применить заклинание" : "Выбрать заклинание"}
+                {master && spell.kind === "save" && generate("1к20")}
+                {master &&
+                  spell.kind === "attack" &&
+                  generate(mode === "normal" ? "1к20" : "1к20+1к20")}
+                {mine && (
+                  <button
+                    className="primary"
+                    value="digital"
+                    disabled={!!spell.level && !owner.bag.slots}
+                  >
+                    <Dices />
+                    Применить в браузере
+                  </button>
+                )}
+                <button
+                  className={mine ? "physical" : ""}
+                  disabled={!!spell.level && !owner.bag.slots}
+                >
+                  {master ? "Применить заклинание" : "Заклинание за столом"}
                 </button>
               </form>
             )}
@@ -835,6 +946,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     });
                   else
                     run("request", {
+                      digital: digital(e),
                       actionType: "attack",
                       target: data.get("target"),
                       attack: Number(data.get("attack")),
@@ -864,18 +976,23 @@ function Turn({ room, b, uid, send, book }: Playing) {
                         ))}
                       </select>
                     </label>
-                    <label>
-                      Бросок
-                      <select
-                        disabled={opening}
-                        value={mode}
-                        onChange={(e) => set(e.target.value)}
-                      >
-                        <option value="normal">Обычный</option>
-                        <option value="adv">С преимуществом</option>
-                        <option value="dis">С помехой</option>
-                      </select>
-                    </label>
+                    {master && (
+                      <label>
+                        Бросок
+                        <select
+                          disabled={opening}
+                          value={mode}
+                          onChange={(e) => {
+                            set(e.target.value);
+                            fill({ key: generated.key + 1, values: [] });
+                          }}
+                        >
+                          <option value="normal">Обычный</option>
+                          <option value="adv">С преимуществом</option>
+                          <option value="dis">С помехой</option>
+                        </select>
+                      </label>
+                    )}
                   </>
                 )}
                 {master && (
@@ -891,6 +1008,8 @@ function Turn({ room, b, uid, send, book }: Playing) {
                               ? "· преимущество"
                               : "· помеха"}
                           <input
+                            key={generated.key}
+                            defaultValue={generated.values[i]}
                             name="d20"
                             type="number"
                             min={1}
@@ -902,8 +1021,23 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     )}
                   </div>
                 )}
-                <button className="primary">
-                  {master ? "Проверить попадание" : "Выбрать атаку"}
+                {master ? (
+                  generate(mode === "normal" ? "1к20" : "1к20+1к20")
+                ) : (
+                  <button value="digital" className="primary">
+                    <Dices />
+                    Бросить на попадание
+                  </button>
+                )}
+                <button
+                  title={
+                    master
+                      ? undefined
+                      : "Бросок за столом, результат запишет мастер"
+                  }
+                  className={master ? "primary" : "physical"}
+                >
+                  {master ? "Проверить попадание" : "Атака за столом"}
                 </button>
               </form>
             )}
@@ -916,6 +1050,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                 onSubmit={(e) => {
                   e.preventDefault();
                   run("request", {
+                    digital: digital(e),
                     actionType: "use",
                     item,
                     target: new FormData(e.currentTarget).get("to"),
@@ -949,7 +1084,11 @@ function Turn({ room, b, uid, send, book }: Playing) {
                       ))}
                   </select>
                 </label>
-                <button>Выбрать предмет</button>
+                <button value="digital" className="primary">
+                  <Dices />
+                  Применить в браузере
+                </button>
+                <button className="physical">Предмет за столом</button>
               </form>
             )}
           {master && req && (req.op === "bonus" || req.op === "use") && (
@@ -964,12 +1103,22 @@ function Turn({ room, b, uid, send, book }: Playing) {
               {req.op === "bonus" ? (
                 <label>
                   Второе дыхание · к10
-                  <input required name="roll" type="number" min={1} max={10} />
+                  <input
+                    key={generated.key}
+                    defaultValue={generated.values[0]}
+                    required
+                    name="roll"
+                    type="number"
+                    min={1}
+                    max={10}
+                  />
                 </label>
               ) : selected?.dice ? (
                 <label>
                   Сумма {selected.dice}к4
                   <input
+                    key={generated.key}
+                    defaultValue={generated.values[0]}
                     name="roll"
                     required
                     type="number"
@@ -978,6 +1127,11 @@ function Turn({ room, b, uid, send, book }: Playing) {
                   />
                 </label>
               ) : null}
+              {req.op === "bonus"
+                ? generate("1к10")
+                : selected?.dice
+                  ? generate(selected.dice + "к4")
+                  : null}
               <button>Применить эффект</button>
             </form>
           )}
@@ -985,6 +1139,16 @@ function Turn({ room, b, uid, send, book }: Playing) {
             <details open={master || !b.actions.length}>
               <summary>Другие действия</summary>
               <div className="row">
+                {b.bonus && mine && (
+                  <button
+                    onClick={() =>
+                      run("request", { actionType: "bonus", digital: true })
+                    }
+                  >
+                    <Dices />
+                    Второе дыхание · к10
+                  </button>
+                )}
                 {b.bonus && (
                   <button
                     onClick={() =>
@@ -1009,7 +1173,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
           )}
         </>
       )}
-      {(master || (mine && !!actor.hp && !b.pending)) && (
+      {mine && !!actor.hp && !b.pending && (
         <button onClick={() => run("end")}>Завершить ход</button>
       )}
     </>
@@ -1023,6 +1187,88 @@ export function LiveBattle(props: Playing) {
     send("battle", { op, id: b.id, revision: b.revision, ...data });
   const actor = b.fighters[b.index];
   const me = b.fighters.find((f) => f.user === uid);
+  const cards = b.fighters.map((f, i) => (
+    <div className={"unit " + (i === b.index ? "turn" : "")} key={f.id}>
+      <Effect hp={f.hp} />
+      <span title={f.die + signed(f.dex)}>{f.initiative}</span>
+      <div>
+        <strong>
+          {f.monster && <Icon item={{ kind: "monster", icon: f.icon }} />}{" "}
+          {f.name}
+        </strong>
+        <small>
+          {state(f)}{" "}
+          {f.user && !room.members.find((m) => m.userId === f.user)?.active
+            ? " · Неактивен"
+            : ""}
+        </small>
+        <progress max={f.max} value={f.hp} />
+      </div>
+      <div>
+        {f.hp}/{f.max}
+        <small>КД {f.ac}</small>
+      </div>
+      {master && i === b.index && (
+        <button
+          className="endTurn"
+          title="Закончить ход"
+          onClick={() => run("end")}
+        >
+          <SkipForward />
+          Закончить ход
+        </button>
+      )}
+      {(master || (uid === f.user && f.reaction && !!f.hp)) && (
+        <details>
+          <summary>Действия</summary>
+          {f.reaction &&
+            !!f.hp &&
+            (f.user === uid || (master && f.monster)) && (
+              <button onClick={() => run("reaction", { target: f.id })}>
+                Реакция
+              </button>
+            )}
+          {master && (
+            <>
+              <div className="row">
+                {[-1, 1].map((n) => (
+                  <button
+                    key={n}
+                    disabled={!!b.pending || !b.fighters[i + n]}
+                    onClick={() => run("move", { target: f.id, direction: n })}
+                  >
+                    {n < 0 ? "Выше" : "Ниже"}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  run("adjust", {
+                    target: f.id,
+                    delta: Number(new FormData(e.currentTarget).get("delta")),
+                  });
+                  e.currentTarget.reset();
+                }}
+              >
+                <label>
+                  Коррекция ОЗ ±
+                  <input
+                    required
+                    type="number"
+                    min={-999}
+                    max={999}
+                    name="delta"
+                  />
+                </label>
+                <button>Изменить ОЗ</button>
+              </form>
+            </>
+          )}
+        </details>
+      )}
+    </div>
+  ));
   if (!master)
     return (
       <section className="combat playerTurn">
@@ -1034,51 +1280,16 @@ export function LiveBattle(props: Playing) {
           {actor.icon && <Icon item={{ kind: "monster", icon: actor.icon }} />}
           {me === actor ? "Ваш ход" : "Ходит " + actor.name}
         </h2>
-        {me && (
-          <div className="myVitals">
-            <Effect hp={me.hp} />
-            <span>
-              {me.name} · КД {me.ac}
-            </span>
-            <b>
-              {me.hp} / {me.max} ОЗ
-            </b>
-            <progress value={me.hp} max={me.max} />
-            {state(me)}
-          </div>
+        {b.last && !b.last.startsWith("Начало боя · ") && (
+          <p className="combatResult">{b.last}</p>
         )}
         {me === actor ? (
           <Turn {...props} key={"turn-" + b.id + "-" + b.revision} />
         ) : (
           <p>{me ? "Ожидайте своего хода" : "Вы наблюдаете за боем"}</p>
         )}
-        <details className="initiative">
-          <summary>Очередь хода · {b.fighters.length}</summary>
-          {b.fighters.map((f) => (
-            <div
-              className={actor === f ? "compactUnit now" : "compactUnit"}
-              key={f.id}
-            >
-              <span>{f.initiative}</span>
-              <span>
-                {f.icon && <Icon item={{ kind: "monster", icon: f.icon }} />}
-                {f.name}
-                <small>{state(f)}</small>
-              </span>
-              <b>
-                {f.hp}/{f.max}
-              </b>
-            </div>
-          ))}
-        </details>
-        {me && !!me.hp && me.reaction && (
-          <details>
-            <summary>Реакция</summary>
-            <button onClick={() => run("reaction", { target: me.id })}>
-              Потратить реакцию
-            </button>
-          </details>
-        )}
+        <h3>Очередь ходов</h3>
+        {cards}
       </section>
     );
   return (
@@ -1094,82 +1305,16 @@ export function LiveBattle(props: Playing) {
           {b.opening === "heroes" ? "герои" : "противники"}
         </p>
       )}
-      {b.fighters.map((f, i) => (
-        <div className={"unit " + (i === b.index ? "turn" : "")} key={f.id}>
-          <Effect hp={f.hp} />
-          <span title={f.die + signed(f.dex)}>{f.initiative}</span>
-          <div>
-            <strong>
-              {f.monster && <Icon item={{ kind: "monster", icon: f.icon }} />}{" "}
-              {f.name}
-            </strong>
-            <small>
-              {state(f)}{" "}
-              {f.user && !room.members.find((m) => m.userId === f.user)?.active
-                ? " · Неактивен"
-                : ""}
-            </small>
-            <progress max={f.max} value={f.hp} />
-          </div>
-          <div>
-            {f.hp}/{f.max}
-            <small>КД {f.ac}</small>
-          </div>
-          {(master || uid === f.user) && (
-            <details>
-              <summary>Действия</summary>
-              {f.reaction &&
-                !!f.hp &&
-                (f.user === uid || (master && f.monster)) && (
-                  <button onClick={() => run("reaction", { target: f.id })}>
-                    Реакция
-                  </button>
-                )}
-              {master && (
-                <>
-                  <div className="row">
-                    {[-1, 1].map((n) => (
-                      <button
-                        key={n}
-                        disabled={!!b.pending || !b.fighters[i + n]}
-                        onClick={() =>
-                          run("move", { target: f.id, direction: n })
-                        }
-                      >
-                        {n < 0 ? "Выше" : "Ниже"}
-                      </button>
-                    ))}
-                  </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      run("adjust", {
-                        target: f.id,
-                        delta: Number(
-                          new FormData(e.currentTarget).get("delta"),
-                        ),
-                      });
-                      e.currentTarget.reset();
-                    }}
-                  >
-                    <label>
-                      Коррекция ОЗ ±
-                      <input
-                        required
-                        type="number"
-                        min={-999}
-                        max={999}
-                        name="delta"
-                      />
-                    </label>
-                    <button>Изменить ОЗ</button>
-                  </form>
-                </>
-              )}
-            </details>
-          )}
-        </div>
-      ))}
+      {cards}
+      {b.last && !b.last.startsWith("Начало боя · ") && (
+        <p className="combatResult">{b.undoLabel ?? b.last}</p>
+      )}
+      {b.undoLabel && (
+        <button className="undoStep" onClick={() => run("undo")}>
+          <Undo2 />
+          Отменить последнее действие
+        </button>
+      )}
       <Turn {...props} key={"turn-" + b.id + b.revision} />
       {master && (
         <div className="row">

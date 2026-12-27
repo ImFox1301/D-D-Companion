@@ -350,6 +350,14 @@ function Editor({
                 onChange={(e) => patch({ formula: e.target.value })}
               />
             </label>
+            <label className="pack-check">
+              <input
+                type="checkbox"
+                checked={!!s.advantage}
+                onChange={(e) => patch({ advantage: e.target.checked })}
+              />
+              С преимуществом · лучший из двух бросков
+            </label>
             <p>
               {dice(s.formula)
                 ? "К результату добавится модификатор героя."
@@ -674,6 +682,7 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
         <div className="rollInfo">
           <span>
             {stats[c.stat]} · {c.formula}
+            {c.advantage && " · С преимуществом"}
             {personal && " " + signed(personal.modifier)}
           </span>
           {master && c.dc !== null && <span>Сложность {c.dc}</span>}
@@ -688,6 +697,16 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
             </span>
           )}
         </div>
+      )}
+      {master && live && c.mode !== "story" && !pending && (
+        <label className="pack-check">
+          <input
+            type="checkbox"
+            checked={!!c.advantage}
+            onChange={(e) => act("advantage", { enabled: e.target.checked })}
+          />
+          С преимуществом
+        </label>
       )}
       {c.description && <p className="story">{c.description}</p>}
       {tool && (
@@ -826,6 +845,7 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
           {!live && (
             <p>
               {stats[c.stat]} · {c.formula}
+              {c.advantage && " · С преимуществом"}
               {c.dc !== null && " · Сложность " + c.dc}
             </p>
           )}
@@ -838,6 +858,12 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
               </b>
               {p.total !== undefined ? (
                 <div className="result">
+                  {p.attempts && (
+                    <div>
+                      Два броска ·{" "}
+                      {p.attempts.map((v) => v.join(" + ")).join(" или ")}
+                    </div>
+                  )}
                   {p.rolls?.join(" + ")} {signed(dice(c.formula)!.bonus)}{" "}
                   {signed(p.modifier)} = <b>{p.total}</b>{" "}
                   {p.passed === true
@@ -870,23 +896,44 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                         id: c.id,
                         heroId: p.id,
                         rolls: sums(e.currentTarget),
+                        second: new FormData(e.currentTarget)
+                          .getAll("second")
+                          .map(Number),
                       });
                     }}
                   >
+                    {c.advantage && <b>Первый бросок</b>}
                     <DiceFields formula={c.formula} modifier={p.modifier} />
+                    {c.advantage && (
+                      <>
+                        <b>Второй бросок</b>
+                        <DiceFields
+                          name="second"
+                          formula={c.formula}
+                          modifier={p.modifier}
+                        />
+                      </>
+                    )}
                     <button className="primary">
                       <Check />
                       Записать бросок
                     </button>
                   </form>
+                ) : personal ? (
+                  <>
+                    <button
+                      className="primary"
+                      onClick={() => act("rollSelf", { heroId: p.id })}
+                    >
+                      <Dices />
+                      Пройти проверку
+                    </button>
+                    <small>
+                      Или бросьте кости за столом и сообщите результат мастеру.
+                    </small>
+                  </>
                 ) : (
-                  <p>
-                    {personal
-                      ? "Бросьте " +
-                        c.formula +
-                        " за столом. Мастер запишет результат."
-                      : "Ожидаем бросок героя"}
-                  </p>
+                  <p>Ожидаем бросок героя</p>
                 ))
               )}
               {c.phase === "done" && (
@@ -1062,6 +1109,7 @@ function Prepared({
         <>
           <p>
             {stats[c.stat]} · {c.formula}
+            {c.advantage && " · С преимуществом"}
             {c.dc !== null && " · Сложность " + c.dc}
           </p>
         </>

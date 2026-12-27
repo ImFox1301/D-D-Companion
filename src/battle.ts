@@ -51,6 +51,8 @@ export type Battle = import("./checks").Gate & {
   title: string;
   phase: "draft" | "active" | "done" | "cancelled";
   revision: number;
+  undoLabel?: string;
+  turnMode?: string;
   monsters: string[];
   auto?: boolean;
   announced?: boolean;

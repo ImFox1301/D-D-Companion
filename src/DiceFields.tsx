@@ -4,12 +4,16 @@ import { signed } from "./rules";
 export function DiceFields({
   formula,
   modifier = 0,
+  name = "dice",
+  generated,
 }: {
   formula: string;
   modifier?: number;
+  name?: string;
+  generated?: number[];
 }) {
   const parsed = dice(formula);
-  const [entry, set] = useState<string[]>([]);
+  const [entry, set] = useState<string[]>(generated?.map(String) ?? []);
   if (!parsed) return <p role="alert">Пример формулы — 2к6+1к4+4</p>;
   const result = rolled(formula, entry.map(Number));
   return (
@@ -19,7 +23,7 @@ export function DiceFields({
           <label key={i}>
             Сумма {g.label}
             <input
-              name="dice"
+              name={name}
               inputMode="numeric"
               type="number"
               placeholder={g.count + "–" + g.count * g.sides}
