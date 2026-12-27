@@ -1,6 +1,8 @@
 name: mydungeon
 services:
   db:
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
@@ -15,6 +17,8 @@ services:
       timeout: 4s
       retries: 20
   app:
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
     image: mydungeon-app:${APP_VERSION:-local}
     build: .
     restart: unless-stopped

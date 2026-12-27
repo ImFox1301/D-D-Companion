@@ -1,0 +1,12 @@
+services:
+  app:
+    networks:
+      default: {}
+      proxy:
+        aliases: [mydungeon-web]
+  caddy:
+    profiles: [standalone]
+networks:
+  proxy:
+    external: true
+    name: mydungeon_proxy

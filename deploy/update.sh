@@ -13,7 +13,11 @@ previous=$(git rev-parse HEAD)
 [[ "$target" != "$previous" ]] || exit 0
 git merge-base --is-ancestor "$previous" "$target"
 compose() {
-  docker compose -f compose.prod.yaml "$@"
+  local files=(-f compose.prod.yaml)
+  if grep -qx 'EXTERNAL_PROXY=1' .env; then
+    files+=(-f compose.proxy.yaml)
+  fi
+  docker compose "${files[@]}" "$@"
 }
 rollback() {
   trap - ERR
