@@ -1,0 +1,1241 @@
+import { Icon } from "./ItemArt";
+import { spellbook, spellStats } from "./magic";
+import { advantage } from "./battle";
+import { useState, useEffect, useRef } from "react";
+import { Swords, BookOpen, Plus, Minus, X } from "lucide-react";
+import { type Room, fullName } from "./rooms";
+import type { Gate, Spec } from "./checks";
+import { type Battle, type Monster, canAttack, state } from "./battle";
+import {
+  Gates,
+  Missing,
+  Location,
+  unmet,
+  AutoSettings,
+  autoLabel,
+} from "./Gates";
+import { DiceFields, sums } from "./DiceFields";
+import { signed, stats } from "./rules";
+import { Effect } from "./Effect";
+type Props = {
+  room: Room;
+  uid: string;
+  busy: boolean;
+  edit: (b: Battle) => void;
+  send: (
+    action: string,
+    params: Record<string, unknown>,
+    after?: () => void,
+  ) => Promise<void>;
+};
+type Playing = Props & { b: Battle; book: Monster[] };
+function Template({ m }: { m: Monster }) {
+  return (
+    <div className="statblock">
+      <h3>
+        <Icon item={{ kind: "monster", icon: m.icon }} /> {m.name} · ПО {m.cr}
+      </h3>
+      <p>
+        {m.en && m.en + " · "}КД {m.ac} · {m.hp} ОЗ · {m.speed}
+      </p>
+      <div className="abilities">
+        {m.stats.map((v, i) => (
+          <span key={i}>
+            {stats[i].slice(0, 3)} <b>{v}</b>
+          </span>
+        ))}
+      </div>
+      {m.skills.length > 0 && <p>{m.skills.join(" · ")}</p>}
+      {m.attacks.map((a, i) => (
+        <p key={i}>
+          <b>{a.name}</b> {signed(a.bonus)} · {a.formula} {a.type}
+        </p>
+      ))}
+      <details>
+        <summary>Особенности и действия · SRD</summary>
+        <p>{m.resist.join(", ")}</p>
+        {m.features.map((f, i) => (
+          <p key={i}>{f}</p>
+        ))}
+      </details>
+    </div>
+  );
+}
+export function Builder({
+  room,
+  send,
+  close,
+  initial,
+  switchMode,
+  b,
+}: {
+  room: Room;
+  send: Props["send"];
+  close: () => void;
+  initial?: Spec;
+  switchMode?: (mode: Spec["mode"]) => void;
+  b?: Battle;
+}) {
+  const picker = useRef<HTMLDialogElement>(null);
+  const [base, load] = useState<Monster[]>([]);
+  useEffect(() => {
+    fetch("/bestiary.json")
+      .then((r) => r.json())
+      .then(load)
+      .catch(() => load([]));
+  }, []);
+  const book = [...room.customMonsters, ...base];
+  const live = b?.phase === "active";
+  const [revision] = useState(b?.revision);
+  const [auto, automatic] = useState(!!(b?.auto ?? initial?.auto));
+  const [exclude, excludeSet] = useState(
+    live
+      ? room.members
+          .filter((m) => !b.fighters.some((f) => f.id === m.character.id))
+          .map((m) => m.character.id)
+      : (b?.exclude ?? []),
+  );
+  const [kept, keep] = useState(
+    live ? b.fighters.filter((f) => f.monster) : [],
+  );
+  const [additions, set] = useState<string[]>(live ? [] : (b?.monsters ?? []));
+  const monsters = [...kept.map((f) => f.monster!), ...additions];
+  function adjust(id: string, delta: number) {
+    if (delta > 0) {
+      const originals = live
+        ? b.fighters.filter(
+            (f) => f.monster === id && !kept.some((k) => k.id === f.id),
+          )
+        : [];
+      const restore = originals.slice(0, delta);
+      keep([...kept, ...restore]);
+      set([...additions, ...Array(delta - restore.length).fill(id)]);
+    } else {
+      const latest = additions.lastIndexOf(id);
+      if (latest >= 0) set(additions.filter((_, i) => i !== latest));
+      else {
+        const last = kept.findLast((f) => f.monster === id);
+        keep(kept.filter((f) => f !== last));
+      }
+    }
+  }
+  const [query, filter] = useState(""),
+    [choice, choose] = useState("goblin"),
+    [amount, count] = useState(1),
+    [title, name] = useState(b?.title ?? initial?.title ?? ""),
+    [gate, change] = useState<Gate>({
+      location: b?.location ?? initial?.location,
+      after: b?.after ?? initial?.after,
+      outcome: b?.outcome ?? initial?.outcome,
+      requires: b?.requires ?? initial?.requires,
+      either: b?.either ?? initial?.either,
+    }),
+    [opening, openingSet] = useState<string>(b?.opening ?? "none");
+  const matches = book.filter(
+    (m) =>
+      (m.name + " " + m.en)
+        .toLowerCase()
+        .includes(query.toLowerCase().trim().replaceAll("ё", "е")) ||
+      m.name
+        .toLowerCase()
+        .replaceAll("ё", "е")
+        .includes(query.toLowerCase().trim().replaceAll("ё", "е")),
+  );
+  const m = matches.find((x) => x.id === choice) ?? matches[0];
+  return (
+    <section className="battleEditor">
+      <h2>
+        <Swords />
+        {b ? "Изменить бой" : "Новое событие"}
+      </h2>
+      {!b && (
+        <label>
+          Тип события
+          <select
+            name="mode"
+            value="battle"
+            onChange={(e) => switchMode?.(e.target.value as Spec["mode"])}
+          >
+            <option value="check">Проверка</option>
+            <option value="group">Поиск</option>
+            <option value="story">Сюжетный выбор</option>
+            <option value="battle">Бой</option>
+          </select>
+        </label>
+      )}
+      <label>
+        Название боя
+        <input
+          maxLength={100}
+          value={title}
+          onChange={(e) => name(e.target.value)}
+          placeholder="Засада на мосту"
+        />
+      </label>
+      <Location
+        value={gate.location}
+        change={(location) => change({ ...gate, location })}
+      />
+      <div className="encounterHead">
+        <h3>Противники · {monsters.length} / 50</h3>
+        <button
+          type="button"
+          className="secondary"
+          disabled={monsters.length >= 50}
+          onClick={() => {
+            count(1);
+            filter("");
+            choose("goblin");
+            picker.current?.showModal();
+            picker.current?.scrollTo(0, 0);
+          }}
+        >
+          <Plus />
+          Добавить монстра
+        </button>
+      </div>
+      {!monsters.length && (
+        <p>Выберите противников из бестиария или подключённых наборов.</p>
+      )}
+      {[...new Set(monsters)].map((id) => {
+        const enemy = book.find((x) => x.id === id);
+        const instances = kept.filter((f) => f.monster === id);
+        const title = enemy?.name ?? instances[0]?.name ?? "Противник";
+        const qty = monsters.filter((x) => x === id).length;
+        return (
+          <div key={id} className="enemyRow">
+            <Icon item={{ kind: "monster", icon: enemy?.icon }} />
+            <div>
+              <b>{title}</b>
+              {enemy && (
+                <small>
+                  КД {enemy.ac} · {enemy.hp} ОЗ · ПО {enemy.cr}
+                </small>
+              )}
+            </div>
+            <div
+              className="counter"
+              role="group"
+              aria-label={"Количество · " + title}
+            >
+              <button
+                type="button"
+                aria-label={"Уменьшить · " + title}
+                onClick={() => adjust(id, -1)}
+              >
+                <Minus />
+              </button>
+              <output>{qty}</output>
+              <button
+                type="button"
+                aria-label={"Увеличить · " + title}
+                disabled={monsters.length >= 50}
+                onClick={() => adjust(id, 1)}
+              >
+                <Plus />
+              </button>
+            </div>
+            {instances.length > 0 && (
+              <details>
+                <summary>В бою · {instances.length}</summary>
+                {instances.map((f) => (
+                  <div key={f.id} className="entry">
+                    {f.name} · {f.hp}/{f.max} ОЗ
+                    <button
+                      type="button"
+                      onClick={() => keep(kept.filter((x) => x !== f))}
+                    >
+                      Убрать
+                    </button>
+                  </div>
+                ))}
+              </details>
+            )}
+          </div>
+        );
+      })}
+      <dialog
+        className="monsterPicker"
+        ref={picker}
+        aria-label="Добавить монстра"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) picker.current?.close();
+        }}
+      >
+        <div className="pickerInner">
+          <div className="encounterHead">
+            <h2>
+              <BookOpen />
+              Бестиарий · {book.length}
+            </h2>
+            <button
+              type="button"
+              aria-label="Закрыть бестиарий"
+              onClick={() => picker.current?.close()}
+            >
+              <X />
+            </button>
+          </div>
+          <label>
+            Найти противника
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => filter(e.target.value)}
+              placeholder="Гоблин, волк, dragon"
+            />
+          </label>
+          {m ? (
+            <>
+              <select
+                aria-label="Противник"
+                value={m.id}
+                onChange={(e) => choose(e.target.value)}
+              >
+                {matches.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name} · ПО {x.cr}
+                  </option>
+                ))}
+              </select>
+              <Template m={m} />
+              <div className="row">
+                <label>
+                  Количество
+                  <input
+                    name="count"
+                    type="number"
+                    min={1}
+                    max={50 - monsters.length}
+                    value={amount || ""}
+                    onChange={(e) => count(Number(e.target.value))}
+                  />
+                </label>
+                <button
+                  disabled={
+                    !Number.isInteger(amount) ||
+                    amount < 1 ||
+                    amount + monsters.length > 50
+                  }
+                  className="primary"
+                  type="button"
+                  onClick={() => {
+                    adjust(m.id, amount);
+                    picker.current?.close();
+                  }}
+                >
+                  <Plus />
+                  Добавить в бой
+                </button>
+              </div>
+            </>
+          ) : (
+            <p>Нет совпадений</p>
+          )}
+        </div>
+      </dialog>
+      <details className="gates">
+        <summary>Участники боя</summary>
+        {room.members.map((m) => (
+          <label key={m.userId} className="pack-check">
+            <input
+              type="checkbox"
+              checked={!exclude.includes(m.character.id)}
+              onChange={(e) =>
+                excludeSet(
+                  e.target.checked
+                    ? exclude.filter((id) => id !== m.character.id)
+                    : [...exclude, m.character.id],
+                )
+              }
+            />
+            {fullName(m.character)}
+          </label>
+        ))}
+        <p>При запуске попадут только активные герои в сознании.</p>
+      </details>
+      <label>
+        Преимущество на атаки в первом раунде
+        <select value={opening} onChange={(e) => openingSet(e.target.value)}>
+          <option value="none">Нет</option>
+          <option value="heroes">У героев</option>
+          <option value="monsters">У монстров</option>
+          {!live && (
+            <option value="outcome">По итогу предыдущей проверки</option>
+          )}
+        </select>
+      </label>
+      {opening === "outcome" && (
+        <p>
+          Укажите проверку со сложностью в условиях запуска. При успехе
+          преимущество получают герои, при провале — противники.
+        </p>
+      )}
+      {!live && (
+        <>
+          <Gates
+            room={room}
+            id={b?.id ?? ""}
+            value={gate}
+            change={(v) => change({ ...gate, ...v })}
+            auto={auto}
+          />
+          <AutoSettings
+            battle
+            room={room}
+            value={gate}
+            enabled={auto}
+            toggle={automatic}
+            change={(v) => change({ ...gate, ...v })}
+          />
+        </>
+      )}
+      {b && revision !== b.revision && (
+        <p>Состояние боя изменилось. Откройте редактор заново.</p>
+      )}
+      <div className="row">
+        <button
+          className="primary"
+          disabled={
+            !title.trim() ||
+            !monsters.length ||
+            (!live && auto && !gate.after) ||
+            revision !== b?.revision
+          }
+          onClick={() =>
+            send(
+              "battle",
+              {
+                op: b ? "edit" : "save",
+                id: b?.id ?? crypto.randomUUID(),
+                title,
+                monsters,
+                opening,
+                ...gate,
+                exclude,
+                revision,
+                keep: kept.map((f) => f.id),
+                auto: !live && auto,
+              },
+              close,
+            )
+          }
+        >
+          {b ? "Сохранить изменения" : "Сохранить бой"}
+        </button>
+        <button onClick={close}>Закрыть</button>
+      </div>
+    </section>
+  );
+}
+export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
+  const [excluded, set] = useState<string[]>(b.exclude ?? []);
+  return (
+    <div className="planBody">
+      <p>
+        {[...new Set(b.monsters)]
+          .map(
+            (id) =>
+              (book.find((m) => m.id === id)?.name ?? "Противник") +
+              " × " +
+              b.monsters.filter((i) => i === id).length,
+          )
+          .join(" · ")}
+      </p>
+      {b.auto && (
+        <p>
+          Автозапуск · {autoLabel(b.outcome)} ·{" "}
+          {
+            [...room.challenges, ...room.battles].find((c) => c.id === b.after)
+              ?.title
+          }
+        </p>
+      )}
+      <Missing value={b} room={room} />
+      {b.requires &&
+        !b.announced &&
+        !!unmet(room, b) &&
+        (b.either || !unmet(room, { after: b.after, outcome: b.outcome })) && (
+          <button
+            className="secondary"
+            onClick={() =>
+              send("battle", { op: "announce", id: b.id, revision: b.revision })
+            }
+          >
+            Открыть заранее
+          </button>
+        )}
+      {b.announced && (
+        <p>Событие видно игрокам. Когда условие выполнено, начните бой.</p>
+      )}
+      <details className="partySelect">
+        <summary>
+          Участники ·{" "}
+          {
+            room.members.filter(
+              (m) =>
+                m.active &&
+                !m.dead &&
+                m.hp &&
+                !excluded.includes(m.character.id),
+            ).length
+          }
+        </summary>
+        {room.members.map((m) => (
+          <label key={m.userId} className="pack-check">
+            <input
+              type="checkbox"
+              disabled={!m.hp || m.dead || !m.active}
+              checked={
+                !!m.hp &&
+                m.active &&
+                !m.dead &&
+                !excluded.includes(m.character.id)
+              }
+              onChange={(e) =>
+                set(
+                  e.target.checked
+                    ? excluded.filter((x) => x !== m.character.id)
+                    : [...excluded, m.character.id],
+                )
+              }
+            />
+            {fullName(m.character)} · {m.hp} ОЗ {!m.active && " · неактивен"}
+          </label>
+        ))}
+      </details>
+      <div className="row">
+        <button
+          className="primary"
+          disabled={
+            busy ||
+            !room.members.some(
+              (m) =>
+                m.active &&
+                !m.dead &&
+                m.hp &&
+                !excluded.includes(m.character.id),
+            )
+          }
+          onClick={() =>
+            send("battle", {
+              op: "start",
+              id: b.id,
+              revision: b.revision,
+              exclude: excluded,
+            })
+          }
+        >
+          Начать бой
+        </button>
+        {b.announced ? (
+          <button
+            onClick={() =>
+              send("battle", { op: "withdraw", id: b.id, revision: b.revision })
+            }
+          >
+            Вернуть в планы
+          </button>
+        ) : (
+          <button onClick={() => edit(b)}>Изменить бой</button>
+        )}
+        <button
+          onClick={() =>
+            send("battle", { op: "cancel", id: b.id, revision: b.revision })
+          }
+        >
+          Убрать бой
+        </button>
+      </div>
+    </div>
+  );
+}
+function Turn({ room, b, uid, send, book }: Playing) {
+  const actor = b.fighters[b.index],
+    master = room.role === "master",
+    mine = actor.user === uid,
+    control = actor.monster ? master : mine;
+  const run = (op: string, data = {}) =>
+    send("battle", { id: b.id, revision: b.revision, op, ...data });
+  const req = b.request,
+    targets = b.fighters.filter(
+      (f) => !f.dead && !!f.monster !== !!actor.monster,
+    );
+  const choices = actor.attacks
+    .map((a, i) => ({ ...a, i }))
+    .filter((a) => canAttack(b, a));
+  const opening = advantage(b, actor);
+  const [mode, set] = useState(req?.mode ?? (opening ? "adv" : "normal"));
+  const target = b.fighters.find(
+    (f) => f.id === (b.pending?.target ?? req?.target),
+  );
+  const owner = room.members.find((m) => m.character.id === actor.id);
+  const spells = owner ? spellbook(owner.character, owner.bag).spells : [];
+  const [key, pick] = useState(req?.spell ?? spells[0]?.id);
+  const spell = spells.find((s) => s.id === key);
+  const casting = spell && owner ? spellStats(spell, owner.character) : null;
+  const potions = room.catalog.filter(
+    (i) => i.usable && owner?.bag.items[i.id],
+  );
+  const [item, select] = useState(potions[0]?.id);
+  const selected = room.catalog.find((i) => i.id === (req?.item ?? item));
+  const [action, chooseAction] = useState(
+    choices.length && targets.length
+      ? "attack"
+      : spells.length
+        ? "cast"
+        : "use",
+  );
+  const currentMonster = book.find((m) => m.id === actor.monster);
+  return (
+    <>
+      {master && (
+        <>
+          <h3>Ход · {actor.name}</h3>
+          <p>
+            Атаки · {b.actions.length} {b.bonus && " · Бонусное действие"}
+          </p>
+        </>
+      )}
+      {mine && actor.hp > 0 && !req && !b.pending && b.actions.length > 0 && (
+        <div className="combatActions">
+          {choices.length > 0 && targets.length > 0 && (
+            <button
+              aria-pressed={action === "attack"}
+              onClick={() => chooseAction("attack")}
+            >
+              Атака
+            </button>
+          )}
+          {spells.length > 0 && (
+            <button
+              aria-pressed={action === "cast"}
+              onClick={() => chooseAction("cast")}
+            >
+              Магия
+            </button>
+          )}
+          {potions.length > 0 && (
+            <button
+              aria-pressed={action === "use"}
+              onClick={() => chooseAction("use")}
+            >
+              Предмет
+            </button>
+          )}
+        </div>
+      )}
+      {currentMonster && master && (
+        <details>
+          <summary>Карточка противника</summary>
+          <Template m={currentMonster} />
+        </details>
+      )}
+      {actor.dead || actor.stable ? (
+        <p>Пропуск хода</p>
+      ) : !actor.hp ? (
+        <>
+          {master ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                run("death", {
+                  roll: Number(new FormData(e.currentTarget).get("death")),
+                });
+              }}
+            >
+              <label>
+                Спасбросок от смерти · к20
+                <input type="number" name="death" min={1} max={20} required />
+              </label>
+              <button>Записать спасбросок</button>
+            </form>
+          ) : (
+            <p>Спасбросок от смерти · ожидается мастер</p>
+          )}
+        </>
+      ) : b.pending ? (
+        <>
+          <p>
+            {b.pending.heal
+              ? "Лечение"
+              : b.pending.critical
+                ? "Критическое попадание"
+                : "Попадание"}{" "}
+            · {target?.name} · {b.pending.formula}
+          </p>
+          {master && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                run("damage", { rolls: sums(e.currentTarget) });
+              }}
+            >
+              {b.pending.formula.includes("к") && (
+                <DiceFields formula={b.pending.formula} />
+              )}
+              <button className="primary">
+                {b.pending.heal ? "Вылечить" : "Нанести урон"}
+              </button>
+            </form>
+          )}
+        </>
+      ) : (
+        <>
+          {req && (
+            <p>
+              Ожидается мастер ·{" "}
+              {req.op === "cast"
+                ? spell?.name
+                : req.op === "attack"
+                  ? actor.attacks[req.attack!]?.name
+                  : req.op === "bonus"
+                    ? "Второе дыхание"
+                    : selected?.name}{" "}
+              {target && "→ " + target.name}
+            </p>
+          )}
+          {spell &&
+            owner &&
+            casting &&
+            b.actions.includes("*") &&
+            ((mine && !req && action === "cast") ||
+              (req?.op === "cast" && master)) && (
+              <form
+                className="cast"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  if (master)
+                    run("cast", {
+                      rolls: data.getAll("magicHit").map(Number),
+                      roll: Number(data.get("save")),
+                    });
+                  else
+                    run("request", {
+                      actionType: "cast",
+                      spell: key,
+                      target: data.get("spellTarget"),
+                      mode,
+                    });
+                }}
+              >
+                <b>Магия · ячеек I круга {owner.bag.slots}</b>
+                {mine && (
+                  <label>
+                    Заклинание
+                    <select
+                      name="spell"
+                      value={key}
+                      onChange={(e) => pick(e.target.value)}
+                    >
+                      {spells.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} · {s.level ? "I круг" : "заговор"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <p>
+                  {spell.desc} {casting.formula}{" "}
+                  {spell.kind === "attack"
+                    ? " · к20" + signed(casting.bonus)
+                    : " · Сл " + casting.dc}
+                </p>
+                {mine && (
+                  <label>
+                    Цель заклинания
+                    <select name="spellTarget" required>
+                      {b.fighters
+                        .filter(
+                          (t) =>
+                            !t.dead &&
+                            (spell.kind === "manual" ||
+                              !!t.user === (spell.kind === "heal")),
+                        )
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                )}
+                {spell.kind === "attack" &&
+                  (mine ? (
+                    <label>
+                      Магическая атака
+                      <select
+                        disabled={opening}
+                        value={mode}
+                        onChange={(e) => set(e.target.value)}
+                      >
+                        <option value="normal">Обычная</option>
+                        <option value="adv">С преимуществом</option>
+                        <option value="dis">С помехой</option>
+                      </select>
+                    </label>
+                  ) : (
+                    Array.from(
+                      { length: mode === "normal" ? 1 : 2 },
+                      (_, i) => (
+                        <label key={i}>
+                          Атака к20{" "}
+                          {mode === "adv"
+                            ? "с преимуществом"
+                            : mode === "dis"
+                              ? "с помехой"
+                              : ""}
+                          <input
+                            required
+                            type="number"
+                            name="magicHit"
+                            min={1}
+                            max={20}
+                          />
+                        </label>
+                      ),
+                    )
+                  ))}
+                {master && spell.kind === "save" && (
+                  <label>
+                    Спасбросок цели · к20 без бонуса
+                    <input
+                      type="number"
+                      name="save"
+                      min={1}
+                      max={20}
+                      required
+                    />
+                  </label>
+                )}
+                {spell.kind === "manual" && (
+                  <p>Эффект разыгрывается за столом.</p>
+                )}
+                <button disabled={!!spell.level && !owner.bag.slots}>
+                  {master ? "Применить заклинание" : "Выбрать заклинание"}
+                </button>
+              </form>
+            )}
+          {((!req && control && (master || action === "attack")) ||
+            (req?.op === "attack" && master)) &&
+            !!choices.length &&
+            !!targets.length && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  if (master)
+                    run("attack", {
+                      attack: Number(data.get("attack")),
+                      target: data.get("target"),
+                      mode,
+                      rolls: data.getAll("d20").map(Number),
+                    });
+                  else
+                    run("request", {
+                      actionType: "attack",
+                      target: data.get("target"),
+                      attack: Number(data.get("attack")),
+                      mode,
+                    });
+                }}
+              >
+                {!req && (
+                  <>
+                    <label>
+                      Атака
+                      <select name="attack">
+                        {choices.map((a) => (
+                          <option key={a.i} value={a.i}>
+                            {a.name} {signed(a.bonus)} · {a.formula}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Цель
+                      <select name="target">
+                        {targets.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name} · КД {f.ac}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Бросок
+                      <select
+                        disabled={opening}
+                        value={mode}
+                        onChange={(e) => set(e.target.value)}
+                      >
+                        <option value="normal">Обычный</option>
+                        <option value="adv">С преимуществом</option>
+                        <option value="dis">С помехой</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+                {master && (
+                  <div className="pair">
+                    {Array.from(
+                      { length: mode === "normal" ? 1 : 2 },
+                      (_, i) => (
+                        <label key={i}>
+                          к20{" "}
+                          {mode === "normal"
+                            ? ""
+                            : mode === "adv"
+                              ? "· преимущество"
+                              : "· помеха"}
+                          <input
+                            name="d20"
+                            type="number"
+                            min={1}
+                            max={20}
+                            required
+                          />
+                        </label>
+                      ),
+                    )}
+                  </div>
+                )}
+                <button className="primary">
+                  {master ? "Проверить попадание" : "Выбрать атаку"}
+                </button>
+              </form>
+            )}
+          {action === "use" &&
+            mine &&
+            !req &&
+            b.actions.includes("*") &&
+            potions.length > 0 && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  run("request", {
+                    actionType: "use",
+                    item,
+                    target: new FormData(e.currentTarget).get("to"),
+                  });
+                }}
+              >
+                <label>
+                  Предмет
+                  <select value={item} onChange={(e) => select(e.target.value)}>
+                    {potions.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Применить к
+                  <select name="to" defaultValue={actor.id}>
+                    {b.fighters
+                      .filter(
+                        (f) =>
+                          f.user &&
+                          !f.dead &&
+                          (selected?.kind === "potion" || f.id === actor.id),
+                      )
+                      .map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <button>Выбрать предмет</button>
+              </form>
+            )}
+          {master && req && (req.op === "bonus" || req.op === "use") && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                run(req.op, {
+                  roll: Number(new FormData(e.currentTarget).get("roll")),
+                });
+              }}
+            >
+              {req.op === "bonus" ? (
+                <label>
+                  Второе дыхание · к10
+                  <input required name="roll" type="number" min={1} max={10} />
+                </label>
+              ) : selected?.dice ? (
+                <label>
+                  Сумма {selected.dice}к4
+                  <input
+                    name="roll"
+                    required
+                    type="number"
+                    min={selected.dice}
+                    max={4 * selected.dice}
+                  />
+                </label>
+              ) : null}
+              <button>Применить эффект</button>
+            </form>
+          )}
+          {control && !req && (
+            <details open={master || !b.actions.length}>
+              <summary>Другие действия</summary>
+              <div className="row">
+                {b.bonus && (
+                  <button
+                    onClick={() =>
+                      mine
+                        ? run("request", { actionType: "bonus" })
+                        : run("bonus")
+                    }
+                  >
+                    {mine ? "Второе дыхание" : "Бонусное действие"}
+                  </button>
+                )}
+                {!!b.actions.length && (
+                  <button onClick={() => run("manual")}>
+                    Действие за столом
+                  </button>
+                )}
+              </div>
+            </details>
+          )}
+          {req && (master || mine) && (
+            <button onClick={() => run("withdraw")}>Отозвать действие</button>
+          )}
+        </>
+      )}
+      {(master || (mine && !!actor.hp && !b.pending)) && (
+        <button onClick={() => run("end")}>Завершить ход</button>
+      )}
+    </>
+  );
+}
+export function LiveBattle(props: Playing) {
+  const { room, b, uid, send } = props,
+    master = room.role === "master";
+  const [confirm, ask] = useState("");
+  const run = (op: string, data = {}) =>
+    send("battle", { op, id: b.id, revision: b.revision, ...data });
+  const actor = b.fighters[b.index];
+  const me = b.fighters.find((f) => f.user === uid);
+  if (!master)
+    return (
+      <section className="combat playerTurn">
+        <div className="turnHeading">
+          <span>Раунд {b.round}</span>
+          <span>{b.title}</span>
+        </div>
+        <h2>
+          {actor.icon && <Icon item={{ kind: "monster", icon: actor.icon }} />}
+          {me === actor ? "Ваш ход" : "Ходит " + actor.name}
+        </h2>
+        {me && (
+          <div className="myVitals">
+            <Effect hp={me.hp} />
+            <span>
+              {me.name} · КД {me.ac}
+            </span>
+            <b>
+              {me.hp} / {me.max} ОЗ
+            </b>
+            <progress value={me.hp} max={me.max} />
+            {state(me)}
+          </div>
+        )}
+        {me === actor ? (
+          <Turn {...props} key={"turn-" + b.id + "-" + b.revision} />
+        ) : (
+          <p>{me ? "Ожидайте своего хода" : "Вы наблюдаете за боем"}</p>
+        )}
+        <details className="initiative">
+          <summary>Очередь хода · {b.fighters.length}</summary>
+          {b.fighters.map((f) => (
+            <div
+              className={actor === f ? "compactUnit now" : "compactUnit"}
+              key={f.id}
+            >
+              <span>{f.initiative}</span>
+              <span>
+                {f.icon && <Icon item={{ kind: "monster", icon: f.icon }} />}
+                {f.name}
+                <small>{state(f)}</small>
+              </span>
+              <b>
+                {f.hp}/{f.max}
+              </b>
+            </div>
+          ))}
+        </details>
+        {me && !!me.hp && me.reaction && (
+          <details>
+            <summary>Реакция</summary>
+            <button onClick={() => run("reaction", { target: me.id })}>
+              Потратить реакцию
+            </button>
+          </details>
+        )}
+      </section>
+    );
+  return (
+    <section className="combat">
+      <h2>
+        <Swords />
+        {b.title}
+      </h2>
+      <p>Раунд {b.round}</p>
+      {b.round === 1 && ["heroes", "monsters"].includes(b.opening ?? "") && (
+        <p>
+          Преимущество на атаки ·{" "}
+          {b.opening === "heroes" ? "герои" : "противники"}
+        </p>
+      )}
+      {b.fighters.map((f, i) => (
+        <div className={"unit " + (i === b.index ? "turn" : "")} key={f.id}>
+          <Effect hp={f.hp} />
+          <span title={f.die + signed(f.dex)}>{f.initiative}</span>
+          <div>
+            <strong>
+              {f.monster && <Icon item={{ kind: "monster", icon: f.icon }} />}{" "}
+              {f.name}
+            </strong>
+            <small>
+              {state(f)}{" "}
+              {f.user && !room.members.find((m) => m.userId === f.user)?.active
+                ? " · Неактивен"
+                : ""}
+            </small>
+            <progress max={f.max} value={f.hp} />
+          </div>
+          <div>
+            {f.hp}/{f.max}
+            <small>КД {f.ac}</small>
+          </div>
+          {(master || uid === f.user) && (
+            <details>
+              <summary>Действия</summary>
+              {f.reaction &&
+                !!f.hp &&
+                (f.user === uid || (master && f.monster)) && (
+                  <button onClick={() => run("reaction", { target: f.id })}>
+                    Реакция
+                  </button>
+                )}
+              {master && (
+                <>
+                  <div className="row">
+                    {[-1, 1].map((n) => (
+                      <button
+                        key={n}
+                        disabled={!!b.pending || !b.fighters[i + n]}
+                        onClick={() =>
+                          run("move", { target: f.id, direction: n })
+                        }
+                      >
+                        {n < 0 ? "Выше" : "Ниже"}
+                      </button>
+                    ))}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      run("adjust", {
+                        target: f.id,
+                        delta: Number(
+                          new FormData(e.currentTarget).get("delta"),
+                        ),
+                      });
+                      e.currentTarget.reset();
+                    }}
+                  >
+                    <label>
+                      Коррекция ОЗ ±
+                      <input
+                        required
+                        type="number"
+                        min={-999}
+                        max={999}
+                        name="delta"
+                      />
+                    </label>
+                    <button>Изменить ОЗ</button>
+                  </form>
+                </>
+              )}
+            </details>
+          )}
+        </div>
+      ))}
+      <Turn {...props} key={"turn-" + b.id + b.revision} />
+      {master && (
+        <div className="row">
+          {confirm ? (
+            <>
+              <p>
+                {confirm === "cancel"
+                  ? "Отменить бой и вернуть потраченные ресурсы?"
+                  : "Завершить бой и сохранить последствия?"}
+              </p>
+              {confirm === "cancel" ? (
+                <>
+                  <button onClick={() => run("reset")}>Вернуть в планы</button>
+                  <button className="danger" onClick={() => run("delete")}>
+                    Удалить навсегда
+                  </button>
+                </>
+              ) : (
+                <button className="danger" onClick={() => run(confirm)}>
+                  Подтвердить
+                </button>
+              )}
+              <button onClick={() => ask("")}>Назад</button>
+            </>
+          ) : (
+            <>
+              <button
+                disabled={!!b.pending || !!b.request}
+                onClick={() => props.edit(b)}
+              >
+                Изменить бой
+              </button>
+              <button onClick={() => ask("finish")}>Завершить бой</button>
+              <button onClick={() => ask("cancel")}>Отменить бой</button>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+export function useBook(room: Room) {
+  const master = room.role === "master";
+  const [book, set] = useState<Monster[]>([]),
+    [error, fail] = useState(false);
+  useEffect(() => {
+    if (master)
+      fetch("/bestiary.json")
+        .then((r) => r.json())
+        .then(set)
+        .catch(() => fail(true));
+  }, [master]);
+  return { book: [...room.customMonsters, ...book], error };
+}
+export function PastBattle({ b }: { b: Battle }) {
+  return (
+    <section>
+      <small>Бой · {b.location || "Вне локации"}</small>
+      <h3>{b.title}</h3>
+      <p>{b.phase === "done" ? "Завершён" : "Отменён"}</p>
+      <p>Раундов · {b.round}</p>
+      {b.fighters.map((f) => (
+        <p key={f.id}>
+          {f.name} · {f.hp}/{f.max} ОЗ {state(f)}
+        </p>
+      ))}
+    </section>
+  );
+}

@@ -1,0 +1,735 @@
+import { randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
+import { initial, type Profile } from "../src/rules";
+import type { Room } from "../src/rooms";
+
+const button = (page: Page, name: string | RegExp) =>
+  page.getByRole("button", { name, exact: typeof name === "string" });
+const field = (page: Page, name: string) => page.locator(`[name="${name}"]`);
+const healing = (page: Page) => page.locator('[data-item="healing"]');
+const gold = (page: Page) => page.locator('[data-coin="gp"]');
+
+async function post<T>(page: Page, path: string, data: object): Promise<T> {
+  const response = await page.request.post("/api/" + path, { data });
+  await expect(response).toBeOK();
+  return response.json();
+}
+
+async function register(page: Page) {
+  const profile = await post<Profile>(page, "register", {
+    firstName: "Павел",
+    lastName: "Иванов",
+    gender: "male",
+    login: "gear" + randomUUID().slice(0, 8),
+    password: "Inventory-2026",
+    confirm: "Inventory-2026",
+  });
+  return profile.user.id;
+}
+
+async function join(
+  page: Page,
+  roomId: string,
+  firstName: string,
+  classId: "fighter" | "wizard" = "fighter",
+) {
+  const userId = await register(page);
+  const { draft } = await post<Profile>(page, "draft", {});
+  const { characters } = await post<Profile>(page, "characters", {
+    ...initial,
+    classId,
+    firstName,
+    lastName: "Северный",
+    revision: draft!.revision,
+  });
+  const hero = characters[0];
+  await post(page, "rooms", { roomId, action: "join", characterId: hero.id });
+  return { userId, hero };
+}
+
+async function openInventory(page: Page, roomId: string) {
+  await page.goto("/#room=" + roomId);
+  await button(page, "Инвентарь").click();
+}
+
+async function grant(master: Page, asset: string, count: number) {
+  await field(master, "asset").selectOption(asset);
+  await field(master, "quantity").fill(String(count));
+  await field(master, "reason").fill("Награда за спасение каравана");
+  await button(master, "Выдать").click();
+}
+
+async function transfer(page: Page, recipient: string, count: number) {
+  await field(page, "recipient").selectOption(recipient);
+  await field(page, "transferQty").fill(String(count));
+  await button(page, "Передать").click();
+}
+
+async function capture(page: Page, name: string) {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(
+    overflow,
+    `Горизонтальная прокрутка на экране ${name}`,
+  ).toBeLessThanOrEqual(1);
+  await page.screenshot({
+    animations: "disabled",
+    path: test.info().outputPath(`${name}.png`),
+    fullPage: true,
+  });
+}
+
+test("Мастер подключает авторский набор к комнате и выдаёт новое оружие", async ({
+  page: master,
+  browser,
+}) => {
+  const player = await browser.newPage();
+  try {
+    await register(master);
+    await master.goto("/");
+    await button(master, "Комнаты").click();
+    await button(master, "Новый набор").click();
+    await field(master, "packName").fill("Оружие перевала");
+    await field(master, "itemName").fill("Меч бури");
+    await field(master, "damage").fill("2к6+1к4+4");
+    await master.locator(".art summary").click();
+    await master.locator(".art input").setInputFiles("public/icon-192.png");
+    await expect(master.locator(".art img")).toBeVisible();
+    await capture(master, "editor");
+    await button(master, "Сохранить набор").click();
+    await master.getByRole("checkbox", { name: /Оружие перевала/ }).check();
+    await field(master, "roomName").fill("Грозовой перевал");
+    await button(master, "Публичная").click();
+    await capture(master, "set-selection");
+    await button(master, "Создать комнату").click();
+    await expect(master).toHaveURL(/#room=/);
+    const roomId = master.url().split("#room=")[1];
+    await join(player, roomId, "Эрик");
+    await openInventory(player, roomId);
+    await button(master, "Инвентарь").click();
+    const option = field(master, "asset").locator("option", {
+      hasText: "Меч бури",
+    });
+    await expect(option).toHaveCount(1);
+    await expect(button(player, /Меч бури/)).toHaveCount(0);
+    await grant(master, (await option.getAttribute("value")) as string, 1);
+    await expect(button(player, /Меч бури/)).toBeVisible();
+    await expect(button(player, /Меч бури/).locator("img")).toBeVisible();
+    await button(player, /Меч бури/).click();
+    await button(player, "Экипировать").click();
+    await expect(
+      player
+        .locator(".gearSlot")
+        .filter({ hasText: /Меч бури.*к20.*2к6\+1к4\+4/ }),
+    ).toBeVisible();
+  } finally {
+    await player.close();
+  }
+});
+test("Локации объединяют бои и проверки, порядок сохраняется только у мастера", async ({
+  page: master,
+  browser,
+}, info) => {
+  const player = await browser.newPage();
+  try {
+    await register(master);
+    const { id: roomId } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Тайны перевала",
+      private: false,
+    });
+    const { hero } = await join(player, roomId, "Эрик");
+    const cmd = (action: string, data: object) =>
+      post<Room>(master, "rooms", { roomId, action, ...data });
+    const make = async (title: string, location: string, other = {}) => {
+      const id = randomUUID();
+      await cmd("check", {
+        op: "save",
+        id,
+        spec: {
+          title,
+          location,
+          stat: 4,
+          dc: 13,
+          formula: "1к20",
+          description: "",
+          private: false,
+          mode: "check",
+          tiers: [],
+          ...other,
+        },
+      });
+      return id;
+    };
+    const first = await make("Следы на опушке", "Лес", {
+      description: "На влажной земле видны следы лап. Куда они ведут?",
+    });
+    const fight = randomUUID();
+    await cmd("battle", {
+      op: "save",
+      id: fight,
+      monsters: ["wolf", "wolf"],
+      title: "Стая у ручья",
+      location: "лес",
+      after: first,
+    });
+    const next = await make("Осмотреть повозку", "Лес", {
+      private: true,
+      mode: "group",
+      tiers: [{ item: "rope", qty: 1, threshold: 10 }],
+    });
+    await make("Поговорить со стражей", "Город", {
+      mode: "story",
+      options: ["Показать письмо", "Скрыться"],
+    });
+    await make("Загадочный спутник", "");
+    await Promise.all([player, master].map((p) => p.goto("/#room=" + roomId)));
+    await button(master, "События").click();
+    const forest = master.locator('[data-place="лес"]');
+    await expect(forest.locator(".scene")).toHaveCount(3);
+    await expect(
+      forest.getByRole("button", { name: "Начать бой" }),
+    ).toBeDisabled();
+    await forest.getByRole("button", { name: "Порядок" }).click();
+    const names = forest.locator("h3:visible");
+    await button(master, "Выше · Осмотреть повозку").click();
+    await expect(names.nth(1)).toHaveText("Осмотреть повозку");
+    if (info.project.name === "desktop") {
+      await forest
+        .locator(".handle")
+        .last()
+        .dragTo(forest.locator(".sequenceRow").first());
+      await expect(names.first()).toHaveText("Стая у ручья");
+      await button(master, "Ниже · Стая у ручья").click();
+      await expect(names.first()).toHaveText("Следы на опушке");
+      await button(master, "Ниже · Стая у ручья").click();
+      await expect(names.last()).toHaveText("Стая у ручья");
+    }
+    await master.reload();
+    await button(master, "События").click();
+    await expect(names.last()).toHaveText("Стая у ручья");
+    await master.getByLabel("Поиск по планам").fill("повоз");
+    await expect(forest.locator(".scene")).toHaveCount(1);
+    await master.getByLabel("Поиск по планам").clear();
+    await button(master, "Добавить событие · Лес").click();
+    await expect(master.getByPlaceholder("Вне локации")).toHaveValue("Лес");
+    await button(master, "Закрыть").click();
+    await cmd("check", { op: "start", id: first });
+    await cmd("check", { op: "start", id: next, heroId: hero.id });
+    await button(player, "События").click();
+    await expect(player.locator(".scene")).toHaveCount(2);
+    await expect(player.getByText("Стая у ручья")).toHaveCount(0);
+    await expect(player.getByText("Город")).toHaveCount(0);
+    await expect(forest.locator(".current")).toHaveCount(2);
+    await capture(master, "master-places");
+    await capture(player, "player-places");
+    for (const [page, name] of [
+      [master, "location"],
+      [player, "hero-location"],
+    ] as const) {
+      await page
+        .locator('[data-place="лес"]')
+        .screenshot({ scale: "css", path: info.outputPath(name + ".png") });
+    }
+  } finally {
+    await player.close();
+  }
+});
+
+test("Зелье восстанавливает здоровье, а снятие щита меняет класс доспеха", async ({
+  page: master,
+  browser,
+}) => {
+  const player = await browser.newPage();
+  try {
+    await register(master);
+    const { id: roomId } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Ледяной тракт",
+      private: false,
+    });
+    const { userId, hero } = await join(player, roomId, "Эрик");
+    await post(master, "rooms", {
+      action: "hp",
+      roomId,
+      userId,
+      characterId: hero.id,
+      id: randomUUID(),
+      delta: -5,
+    });
+    await Promise.all([
+      openInventory(master, roomId),
+      openInventory(player, roomId),
+    ]);
+    await grant(master, "healing", 3);
+    await expect(healing(player)).toContainText("3");
+    await capture(master, "master-inventory");
+    await healing(player).click();
+    await expect(field(player, "roll")).toHaveCount(0);
+    await capture(player, "player-inventory");
+    await player.locator(".loadout").screenshot({
+      scale: "css",
+      path: test.info().outputPath("equipment.png"),
+    });
+    await button(player, "Применить").click();
+    await field(master, "roll").fill("3");
+    await button(master, "Подтвердить лечение").click();
+    await expect(healing(player)).toContainText("2");
+    await expect(healing(master)).toContainText("2");
+    await player.locator('[data-item="shield"]').click();
+    await button(player, "Снять").click();
+    await expect(button(player, "Экипировать")).toBeVisible();
+    await button(master, "Обзор").click();
+    await expect(master.getByTestId("room-hp")).toHaveText(
+      `${hero.hp} / ${hero.hp}`,
+    );
+    const member = button(master, /Эрик Северный/);
+    await expect(member.locator(".ac")).toHaveText(String(hero.ac - 2));
+    await button(player, "Экипировать").click();
+    await expect(member.locator(".ac")).toHaveText(String(hero.ac));
+  } finally {
+    await player.close();
+  }
+});
+
+test("Активные герои передают золото напрямую, с неактивным героем обмен подтверждает мастер", async ({
+  page: master,
+  browser,
+}) => {
+  const player = await browser.newPage();
+  const other = await browser.newPage();
+  try {
+    await register(master);
+    const { id: roomId } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Путь каравана",
+      private: false,
+    });
+    const sender = await join(player, roomId, "Эрик");
+    const receiver = await join(other, roomId, "Томас");
+    await Promise.all(
+      [master, player, other].map((p) => openInventory(p, roomId)),
+    );
+    await field(master, "inventoryOwner").selectOption(sender.userId);
+    await grant(master, "gp", 9);
+    await expect(gold(player)).toContainText("9");
+    await gold(player).click();
+    await transfer(player, receiver.userId, 4);
+    await expect(gold(player)).toContainText("5");
+    await expect(gold(other)).toContainText("4");
+    await expect(button(master, "Подтвердить")).toHaveCount(0);
+
+    await grant(master, "healing", 3);
+    await expect(healing(player)).toContainText("3");
+    await button(other, "Покинуть комнату").click();
+    await expect(button(other, "Инвентарь")).toHaveCount(0);
+    await healing(player).click();
+    await transfer(player, receiver.userId, 1);
+    await expect(button(master, "Отклонить")).toBeVisible();
+    await capture(master, "approval");
+    await button(master, "Отклонить").click();
+    await expect(button(master, "Подтвердить")).toHaveCount(0);
+    await expect(healing(player)).toContainText("3");
+    await transfer(player, receiver.userId, 1);
+    await button(master, "Подтвердить").click();
+    await expect(healing(player)).toContainText("2");
+    await field(master, "inventoryOwner").selectOption(receiver.userId);
+    await expect(healing(master)).toContainText("1");
+  } finally {
+    await Promise.all([player.close(), other.close()]);
+  }
+});
+test("Карточка участника и поиск с разными костями", async ({
+  page: master,
+  browser,
+}) => {
+  const player = await browser.newPage();
+  try {
+    await register(master);
+    const { id } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Руины",
+      private: false,
+    });
+    await join(player, id, "Эрик");
+    await Promise.all([player, master].map((p) => p.goto("/#room=" + id)));
+    await button(master, "Участники").click();
+    await button(master, /Эрик Северный/).click();
+    await master
+      .locator(".details")
+      .getByRole("button", { name: "Инвентарь" })
+      .click();
+    await field(master, "asset").selectOption("healing");
+    await field(master, "quantity").fill("2");
+    await button(master, "Выдать").click();
+    await expect(player.getByText(/Мастер выдал/)).toBeVisible();
+    await expect(healing(master)).toContainText("2");
+    await button(master, "Изъять").click();
+    await expect(healing(master)).toHaveCount(0);
+    await expect(player.getByText(/Мастер изъял/)).toBeVisible();
+    await button(master, /К карточке/).click();
+    await button(master, "Нанести урон").click();
+    await master.getByLabel("По формуле").check();
+    await master.locator('input[list="weapons"]').fill("2к6+1к4+4");
+    await master.locator('[name="dice"]').nth(0).fill("2");
+    await master.locator('[name="dice"]').nth(1).fill("1");
+    await button(master, "Применить").click();
+    await button(player, "История событий").click();
+    await expect(player.getByText(/7 урона/)).toBeVisible();
+    await button(master, "События").click();
+    await field(master, "title").fill("Тайник");
+    await field(master, "formula").fill("2к6+1к4+4");
+    await field(master, "mode").selectOption("group");
+    await field(master, "dc").fill("10");
+    await master.getByText("При успехе", { exact: true }).click();
+    await master
+      .getByLabel("Текст после попытки")
+      .first()
+      .fill("Тайный ход открыт");
+    await button(master, "Добавить находку").click();
+    await button(master, "Сохранить черновик").click();
+    await button(master, "Начать проверку").click();
+    await button(player, /Идёт проверка/).click();
+    await field(master, "dice").nth(0).fill("12");
+    await field(master, "dice").nth(1).fill("4");
+    await expect(button(player, "Записать бросок")).toHaveCount(0);
+    await button(master, "Записать бросок").click();
+    await expect(button(master, "Завершить и выдать находки")).toBeEnabled();
+    await capture(master, "check");
+    await button(master, "Завершить и выдать находки").click();
+    await expect(player.getByText("Получена добыча")).toBeVisible();
+    await button(player, "История событий").click();
+    await expect(player.getByText("Тайный ход открыт")).toBeVisible();
+    await button(player, "Инвентарь").click();
+    await expect(player.locator('[data-item="rope"]')).toBeVisible();
+    await button(master, "История событий").click();
+    await button(master, "Отменить событие").click();
+    await button(master, "Подтвердить отмену").click();
+    await expect(player.locator('[data-item="rope"]')).toHaveCount(0);
+    await button(master, "История событий").click();
+    await button(master, "Начать сессию").click();
+    await field(master, "notes").fill("Личное");
+    await field(master, "summary").fill("Нашли тайник");
+    await button(master, "Завершить сессию").click();
+    await expect(master.getByText("Нашли тайник")).toHaveCount(1);
+    await button(player, "История событий").click();
+    await player
+      .getByText("Нашли тайник")
+      .locator("..")
+      .locator("summary")
+      .click();
+    await expect(player.getByText("Нашли тайник")).toBeVisible();
+    await expect(player.getByText("Личное")).toHaveCount(0);
+  } finally {
+    await player.close();
+  }
+});
+test("Бестиарий, бой, очередь и отдых", async ({ page: master, browser }) => {
+  test.setTimeout(60000);
+  const player = await browser.newPage();
+  try {
+    await register(master);
+    const { id } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Застава",
+      private: false,
+    });
+    await join(player, id, "Эрик");
+    await Promise.all([player, master].map((p) => p.goto("/#room=" + id)));
+    await button(master, "События").click();
+    const source = randomUUID();
+    await post(master, "rooms", {
+      action: "check",
+      roomId: id,
+      op: "save",
+      id: source,
+      spec: {
+        title: "Выследить волков",
+        description: "",
+        private: false,
+        stat: 4,
+        dc: 13,
+        formula: "1к20",
+        mode: "check",
+        tiers: [],
+      },
+    });
+    await field(master, "mode").selectOption("battle");
+    await button(master, "Добавить монстра").click();
+    await master.getByPlaceholder("Гоблин, волк, dragon").fill("Волк");
+    await master.getByLabel("Противник", { exact: true }).selectOption("wolf");
+    await field(master, "count").fill("2");
+    await capture(master, "monster-picker");
+    await button(master, "Добавить в бой").click();
+    await expect(master.getByRole("dialog")).toBeHidden();
+    await button(master, "Увеличить · Волк").click();
+    await expect(master.locator(".enemyRow output")).toHaveText("3");
+    await button(master, "Уменьшить · Волк").click();
+    await expect(master.locator(".enemyRow output")).toHaveText("2");
+    await master.getByPlaceholder("Засада на мосту").fill("Волчья стая");
+    await button(master, "Сохранить бой").click();
+    await button(master, "Изменить бой").click();
+    await master.getByText("Условия запуска", { exact: true }).click();
+    await master.getByLabel("Завершённое событие").selectOption(source);
+    await master.getByLabel(/Начать бой автоматически/).check();
+    await master
+      .getByLabel(/Результат проверки «Выследить волков»/)
+      .selectOption({ label: "Провалено" });
+    await master.getByPlaceholder("Засада на мосту").fill("Охота");
+    await button(master, "Сохранить изменения").click();
+    await expect(master.getByRole("heading", { name: "Охота" })).toBeVisible();
+    const runCheck = (op: string, more = {}) =>
+      post<Room>(master, "rooms", {
+        roomId: id,
+        action: "check",
+        id: source,
+        op,
+        ...more,
+      });
+    const active = await runCheck("start");
+    const heroId = active.challenges.find((c) => c.id === source)!
+      .participants[0].id;
+    await runCheck("roll", { heroId, rolls: [1] });
+    expect((await runCheck("finish")).battles[0].phase).toBe("active");
+    await button(player, /Идёт бой/).click();
+    await expect(player.locator(".compactUnit")).toHaveCount(3);
+    await capture(player, "player-battle");
+    await expect(master.locator(".unit")).toHaveCount(3);
+    await capture(master, "battle");
+    await button(master, "Изменить бой").click();
+    await master.getByPlaceholder("Засада на мосту").fill("Ночная охота");
+    await button(master, "Сохранить изменения").click();
+    await expect(player.getByText("Ночная охота")).toBeVisible();
+    if (await master.locator(".turn").getByText(/Эрик/).count()) {
+      await button(player, "Выбрать атаку").click();
+    }
+    await field(master, "d20").fill("20");
+    await button(master, "Проверить попадание").click();
+    await expect(button(master, "Нанести урон")).toBeVisible();
+    await expect(button(player, "Нанести урон")).toHaveCount(0);
+    await button(master, "Отменить бой").click();
+    await button(master, "Вернуть в планы").click();
+    await expect(player.locator(".compactUnit")).toHaveCount(0);
+    await button(master, "Обзор").click();
+    await button(master, "Короткий отдых").click();
+    await button(master, "Подтвердить отдых").click();
+    await expect(
+      master.getByText("Коротких отдыхов осталось · 1 из 2"),
+    ).toBeVisible();
+    await button(master, "Длительный отдых").click();
+    await button(master, "Подтвердить отдых").click();
+    await expect(master.getByRole("heading", { name: "День 2" })).toBeVisible();
+  } finally {
+    await player.close();
+  }
+});
+test("Решение за столом открывает битву в городе, мастер обрабатывает магию", async ({
+  page: master,
+  browser,
+}) => {
+  const player = await browser.newPage();
+  try {
+    await register(master);
+    const { id } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Дорога",
+      private: false,
+    });
+    await join(player, id, "Эрик", "wizard");
+    await Promise.all([player, master].map((p) => p.goto("/#room=" + id)));
+    await button(master, "События").click();
+    await field(master, "title").fill("Дым над деревьями");
+    await field(master, "mode").selectOption("story");
+    await master.getByLabel(/Варианты решения/).fill("В город\nВ лес");
+    await button(master, "Сохранить черновик").click();
+    await button(master, "Начать выбор").click();
+    await button(player, "События").click();
+    await expect(player.getByText("В город", { exact: true })).toBeVisible();
+    await master
+      .getByLabel("Решение партии")
+      .selectOption({ label: "В город" });
+    await button(master, "Новое событие").click();
+    await field(master, "mode").selectOption("battle");
+    await button(master, "Добавить монстра").click();
+    await button(master, "Добавить в бой").click();
+    await master.getByPlaceholder("Засада на мосту").fill("Привратник");
+    await master.getByPlaceholder("Вне локации").fill("Город");
+    await master.getByText("Условия запуска", { exact: true }).click();
+    await master
+      .getByLabel("Завершённое событие")
+      .selectOption({ label: "Дым над деревьями" });
+    await master.getByLabel("Исход события").selectOption({ label: "В город" });
+    await master.getByLabel(/Начать бой автоматически/).check();
+    await button(master, "Сохранить бой").click();
+    await expect(master.getByText(/Автозапуск ·/)).toBeVisible();
+    await button(master, "Записать решение").click();
+    await expect(master.locator(".unit")).toHaveCount(2);
+    if (
+      await master
+        .locator(".turn")
+        .getByText(/Гоблин/)
+        .count()
+    )
+      await button(master, "Завершить ход").click();
+    await button(player, "Магия").click();
+    await field(player, "spell").selectOption("missile");
+    await button(player, "Выбрать заклинание").click();
+    await button(master, "Применить заклинание").click();
+    await field(master, "dice").fill("3");
+    await button(master, "Нанести урон").click();
+    await button(master, "История событий").click();
+    await expect(master.getByText(/6 урона/)).toHaveCount(1);
+    await expect(master.getByText("Решение партии · В город")).toBeVisible();
+    await button(player, "Инвентарь").click();
+    await expect(player.getByText(/Ячейки I · 1/)).toBeVisible();
+  } finally {
+    await player.close();
+  }
+});
+test("Мастер добавляет монстра в набор и подключает его к существующей комнате", async ({
+  page,
+}) => {
+  await register(page);
+  const { id } = await post<Room>(page, "rooms", {
+    action: "create",
+    name: "Башня",
+    private: false,
+  });
+  await page.goto("/#rooms");
+  await button(page, "Новый набор").click();
+  await field(page, "packName").fill("Подземелье");
+  await field(page, "kind").selectOption("monster");
+  await field(page, "monsterName").fill("Тень башни");
+  await page.getByLabel("Добавить навык").selectOption("Скрытность");
+  await page.getByLabel("Бонус · Скрытность").fill("5");
+  await page.locator(".art summary").click();
+  await page.locator(".art input").setInputFiles("public/icon-192.png");
+  await expect(page.locator(".art img")).toBeVisible();
+  await field(page, "monsterDamage").fill("2к6+1к4+4");
+  await button(page, "Добавить предмет или монстра").click();
+  await field(page, "kind").selectOption("armor");
+  await field(page, "itemName").fill("Плащ сумрака");
+  await field(page, "ac").fill("14");
+  await button(page, "Добавить предмет или монстра").click();
+  await field(page, "kind").selectOption("supply");
+  await field(page, "itemName").fill("Мел");
+  await page.locator(".packBrowser input").fill("плащ");
+  await page
+    .locator(".packBrowser select")
+    .selectOption({ label: "Плащ сумрака" });
+  await expect(field(page, "ac")).toHaveValue("14");
+  await page
+    .locator(".packBrowser select")
+    .selectOption({ label: "Тень башни" });
+  await expect(field(page, "monsterDamage")).toHaveValue("2к6+1к4+4");
+  await expect(page.getByLabel("Бонус · Скрытность")).toHaveValue("5");
+  await field(page, "kind").selectOption("weapon");
+  await field(page, "kind").selectOption("monster");
+  await expect(field(page, "monsterDamage")).toHaveValue("2к6+1к4+4");
+  await capture(page, "monster-editor");
+  await button(page, "Сохранить набор").click();
+  await expect(page.getByText(/Набор сохранён/)).toBeVisible();
+  await page.goto("/#room=" + id);
+  await button(page, "Подключить набор").click();
+  await expect(page.getByText(/Подземелье · версия/)).toBeVisible();
+  await button(page, "События").click();
+  await field(page, "mode").selectOption("battle");
+  await button(page, "Добавить монстра").click();
+  await page.getByPlaceholder("Гоблин, волк, dragon").fill("Тень башни");
+  await expect(page.locator(".statblock")).toContainText("2к6+1к4+4");
+  await expect(page.locator(".statblock")).toContainText("Скрытность +5");
+  await expect(page.locator(".statblock img")).toBeVisible();
+});
+test("Повторная попытка взлома, расход набора и возврат в планы", async ({
+  page: master,
+  browser,
+}) => {
+  const player = await browser.newPage();
+  try {
+    await register(master);
+    const { id } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Замок",
+      private: false,
+    });
+    const { userId, hero } = await join(player, id, "Эрик");
+
+    await Promise.all([player, master].map((p) => p.goto("/#room=" + id)));
+    await button(master, "События").click();
+    await field(master, "title").fill("Взлом сундука");
+    await button(master, "Частная").click();
+    await field(master, "dc").fill("15");
+    await master.getByText("Условия запуска", { exact: true }).click();
+    await master.getByLabel("Поиск · Предмет у активного героя").fill("взлом");
+    await field(master, "requires").first().selectOption("burglar");
+    const consumable = master.getByLabel("Расходуемый", { exact: true });
+    await expect(consumable).not.toBeChecked();
+    await consumable.check();
+    await expect(field(master, "requiredQty")).toHaveValue("1");
+    await field(master, "requiredQty").fill("2");
+    const failure = master
+      .locator("details")
+      .filter({ has: master.locator("summary", { hasText: "При провале" }) });
+    await failure.locator("summary").first().click();
+    await expect(failure.getByLabel("Завершает событие")).toBeChecked();
+    await failure.getByLabel("Завершает событие").uncheck();
+    await failure.getByLabel(/Потратить предмет/).check();
+    await button(master, "Сохранить черновик").click();
+    const select = master.getByLabel("Кто проходит проверку?");
+    await expect(select).toHaveValue("");
+    await button(master, "Начать проверку").click();
+    await button(player, /Идёт проверка/).click();
+    await expect(player.getByText(/Ждём, пока у героя/)).toBeVisible();
+    await expect(button(master, "Записать бросок")).toHaveCount(0);
+    for (const n of [1, 2]) {
+      await post(master, "rooms", {
+        roomId: id,
+        action: "economy",
+        id: randomUUID(),
+        op: "grant",
+        item: "burglar",
+        qty: 1,
+        userId,
+      });
+      await expect(select).toHaveCount(n === 1 ? 0 : 1);
+    }
+    await select.selectOption(hero.id);
+    await button(master, "Назначить исполнителя").click();
+    await expect(player.getByText(/Ваш герой · Эрик/)).toBeVisible();
+    await field(master, "dice").fill("1");
+    await button(master, "Записать бросок").click();
+    await button(master, "Подтвердить попытку").click();
+    await expect(player.getByText(/Потрачено · Набор взломщика/)).toBeVisible();
+    await expect(
+      master.getByText(/Не хватает предметов · Набор взломщика × 2/),
+    ).toBeVisible();
+    await expect(button(master, "Записать бросок")).toHaveCount(0);
+    await capture(master, "retry");
+    for (const n of [1, 2]) {
+      await post(master, "rooms", {
+        roomId: id,
+        action: "economy",
+        id: randomUUID(),
+        op: "grant",
+        item: "burglar",
+        qty: 1,
+        userId,
+      });
+      await expect(button(master, "Записать бросок")).toHaveCount(
+        n === 1 ? 0 : 1,
+      );
+    }
+    await button(master, "Отменить событие").click();
+    await button(master, "Вернуть в планы").click();
+    await select.selectOption(hero.id);
+    await button(master, "Начать проверку").click();
+    await expect(button(master, "Записать бросок")).toBeVisible();
+    await button(master, "Отменить событие").click();
+    await button(master, "Удалить навсегда").click();
+    await expect(master.getByText("Взлом сундука")).toHaveCount(0);
+  } finally {
+    await player.close();
+  }
+});

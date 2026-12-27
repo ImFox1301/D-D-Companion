@@ -1,0 +1,67 @@
+import type { Wallet, Bag, Item, Trade, Pack } from "./equipment";
+import type { Character } from "./rules";
+export function locationKey(location?: string) {
+  return (location ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
+}
+export type Member = {
+  dead?: boolean;
+  bag: Bag;
+  wallet: Wallet;
+  userId: string;
+  character: Character;
+  hp: number;
+  active: boolean;
+};
+export type Application = {
+  userId: string;
+  character: Character;
+  login: string;
+};
+export type Listing = {
+  id: string;
+  name: string;
+  private: boolean;
+  role: "master" | "player" | "public";
+  status:
+    | "master"
+    | "active"
+    | "inactive"
+    | "guest"
+    | "pending"
+    | "rejected"
+    | "revoked";
+  characterId?: string;
+};
+export type Room = Listing & {
+  catalog: Item[];
+  customMonsters: import("./battle").Monster[];
+  day: number;
+  rests: number;
+  eventOrder?: string[];
+  battles: import("./battle").Battle[];
+  challenges: import("./checks").Challenge[];
+  potions: { id: string; actor: string; target: string; item: string }[];
+  trades: Trade[];
+  packs: Omit<Pack, "items">[];
+  serverTime: number;
+  members: Member[];
+  requests: Application[];
+  revoked: { userId: string; login: string }[];
+  pendingCharacterId?: string;
+  sessions: {
+    id: string;
+    started: string;
+    ended: string | null;
+    summary: string;
+    notes: string;
+  }[];
+  events: {
+    notice?: { hero: string; op: string; label: string; qty: number };
+    id: string;
+    at: string;
+    text: string;
+  }[];
+};
+export const uuid =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+export const fullName = (h: Character) => h.firstName + " " + h.lastName;

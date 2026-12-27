@@ -1,0 +1,53 @@
+name: mydungeon
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mydungeon
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a random hex password}
+      POSTGRES_DB: mydungeon
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mydungeon"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  app:
+    image: mydungeon-app:${APP_VERSION:-local}
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      BEHIND_CADDY: "1"
+      DATABASE_URL: postgresql://mydungeon:${POSTGRES_PASSWORD}@db:5432/mydungeon
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set the domain}
+    ports:
+      - "${HTTP_BIND:-80}:80"
+      - "${HTTPS_BIND:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+volumes:
+  pgdata:
+  certificates:
+  config:

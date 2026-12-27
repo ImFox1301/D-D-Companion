@@ -1,0 +1,813 @@
+import { spellbook } from "../src/magic";
+import { sheet } from "../src/rules";
+import { starter } from "../src/equipment";
+import { critical, hit, type Battle } from "../src/battle";
+import bestiary from "../public/bestiary.json";
+import { it, expect } from "vitest";
+import { dice, rolled } from "../src/dice";
+import { earned } from "../src/checks";
+import { createApp } from "../server/app";
+import { initial, mod } from "../src/rules";
+import { randomUUID } from "node:crypto";
+it("учитывает каждую группу костей и фиксированный бонус единожды", () => {
+  expect(rolled("2к6 + 1d4 + 4", [7, 3])).toBe(14);
+  expect(rolled("к20-2", [5])).toBe(3);
+  expect(rolled("2к6+1к4+4", [13, 1])).toBeNull();
+  expect(rolled("2к6+1к4+4", [7])).toBeNull();
+  for (const s of ["", "2к6++4", "1к0", "0к4", "1к6+1к4x", "1к6-2к6"])
+    expect(dice(s)).toBeNull();
+});
+it("выдаёт накопительные находки на границах порогов", () => {
+  const tiers = [10, 16, 19].map((threshold) => ({
+    threshold,
+    item: "rope",
+    qty: 1,
+  }));
+  expect([9, 10, 15, 16, 18, 19].map((x) => earned(tiers, x).length)).toEqual([
+    0, 1, 1, 2, 2, 3,
+  ]);
+});
+it("проверяет права и броски, показывает частные проверки наблюдателям и компенсирует выдачу", async () => {
+  const app = await createApp();
+  try {
+    async function post(
+      cookie: string,
+      path: string,
+      body: object,
+      status = 200,
+    ) {
+      const r = await app.inject({
+        method: "POST",
+        url: "/api/" + path,
+        headers: { cookie },
+        payload: body,
+      });
+      expect(r.statusCode, r.body).toBe(status);
+      return r.json();
+    }
+    async function account(login: string) {
+      const r = await app.inject({
+        method: "POST",
+        url: "/api/register",
+        payload: {
+          login,
+          firstName: login,
+          lastName: "Тест",
+          gender: "other",
+          password: "testing12345",
+          confirm: "testing12345",
+        },
+      });
+      const cookie = "md_session=" + r.cookies[0].value;
+      const { draft } = await post(cookie, "draft", {});
+      const {
+        characters: [h],
+      } = await post(cookie, "characters", {
+        ...initial,
+        firstName: login,
+        lastName: "Тест",
+        revision: draft.revision,
+      });
+      return { h, cookie, uid: r.json().user.id };
+    }
+    const [master, a, b] = await Promise.all(
+      ["owner", "alice", "bob"].map(account),
+    );
+    const { id: roomId } = await post(master.cookie, "rooms", {
+      action: "create",
+      name: "Тест",
+      private: false,
+    });
+    const run = (who: typeof a, action: string, cmd = {}, status = 200) =>
+      post(who.cookie, "rooms", { roomId, action, ...cmd }, status);
+    for (const p of [a, b]) await run(p, "join", { characterId: p.h.id });
+    await run(a, "session", { op: "begin" }, 403);
+    const session = (await run(master, "session", { op: "begin" })).sessions[0];
+    const data = { id: session.id, notes: "Секрет мастера", summary: "Итоги" };
+    await run(master, "session", { op: "save", ...data });
+    expect((await run(a, "read")).sessions[0]).toMatchObject({
+      notes: "",
+      summary: "",
+    });
+    expect(
+      (await run(master, "session", { op: "end", ...data })).sessions[0],
+    ).toMatchObject(data);
+    expect((await run(a, "read")).sessions[0]).toMatchObject({
+      notes: "",
+      summary: data.summary,
+    });
+    let id = randomUUID();
+    const act = (who: typeof a, op: string, fields = {}, status = 200) =>
+      run(who, "check", { op, id, ...fields }, status);
+    const spec = {
+      title: "Секрет",
+      description: "Тайное знание",
+      formula: "2к6+1к4+4",
+      private: true,
+      targets: [],
+      success: { text: "Успешный исход", hp: -2, items: [] },
+      failure: { text: "Провальный исход", hp: 0, items: [] },
+      mode: "individual",
+      stat: 4,
+      dc: 10,
+      tiers: [{ item: "rope", threshold: 10, qty: 2 }],
+    };
+    await act(a, "save", { spec }, 403);
+    await act(master, "save", { spec });
+    expect((await run(a, "read")).challenges).toHaveLength(0);
+    const second = randomUUID();
+    await act(master, "save", {
+      id: second,
+      spec: { ...spec, private: false, formula: "1к20", mode: "group" },
+    });
+    await act(master, "start", {}, 400);
+    await act(master, "start", { heroId: a.h.id });
+    const order = { from: second, to: id, previous: [id, second] };
+    await run(a, "orderEvents", order, 403);
+    expect((await run(master, "orderEvents", order)).eventOrder).toEqual([
+      second,
+      id,
+    ]);
+    await run(master, "orderEvents", order, 409);
+    expect((await run(master, "read")).eventOrder).toEqual([second, id]);
+    expect((await run(a, "read")).eventOrder).toBeUndefined();
+    const parallel = await act(master, "start", { id: second });
+    expect(
+      parallel.challenges.filter((c: any) => c.phase === "active"),
+    ).toHaveLength(2);
+    await act(master, "reset", { id: second });
+    const hidden = await run(b, "read");
+    expect(hidden.challenges[0].title).toBe("Секрет");
+    expect(JSON.stringify(hidden)).not.toContain("Успешный исход");
+    const view = (await run(a, "read")).challenges[0];
+    expect(view.tiers).toEqual([]);
+    expect(view.dc).toBeNull();
+    const roll = { heroId: a.h.id, rolls: [12, 4] };
+    await act(b, "roll", roll, 403);
+    await act(a, "roll", roll, 403);
+    await act(master, "roll", { ...roll, rolls: [13, 1] }, 400);
+    const result = await act(master, "roll", roll);
+    expect(
+      result.challenges.find((c: any) => c.id === id).participants[0].total,
+    ).toBe(20 + mod(a.h.values[4]));
+    await act(master, "roll", roll, 409);
+    await act(master, "finish");
+    await act(master, "finish", {}, 409);
+    const qty = async () =>
+      (await run(a, "read")).members.find((m: any) => m.userId === a.uid).bag
+        .items.rope ?? 0;
+    expect(await qty()).toBe(2);
+    expect(
+      (await run(b, "read")).members.find((m: any) => m.userId === a.uid).hp,
+    ).toBe(a.h.hp - 2);
+    await run(master, "economy", {
+      id: randomUUID(),
+      op: "grant",
+      userId: a.uid,
+      item: "rope",
+      qty: 3,
+      reason: "Независимая награда",
+    });
+    await act(master, "cancel");
+    expect(await qty()).toBe(3);
+    expect(
+      (await run(a, "read")).members.find((m: any) => m.userId === a.uid).hp,
+    ).toBe(a.h.hp);
+    id = second;
+    await act(master, "start");
+    for (const p of [b, a])
+      await act(master, "roll", {
+        heroId: p.h.id,
+        rolls: [15 - mod(p.h.values[4])],
+      });
+    const done = await act(master, "finish", { recipients: [a.h.id] });
+    expect(done.challenges.find((c: any) => c.id === second).awards).toEqual([
+      { heroId: b.h.id, item: "rope", qty: 2 },
+    ]);
+    await act(master, "cancel");
+    id = randomUUID();
+    await act(master, "save", {
+      spec: {
+        ...spec,
+        private: false,
+        mode: "group",
+        tiers: [{ item: "oil", qty: 2, threshold: 10 }],
+      },
+    });
+    await run(b, "leave");
+    expect(
+      (await act(master, "start")).challenges.find((c: any) => c.id === id)
+        .participants,
+    ).toHaveLength(1);
+    await act(master, "roll", roll);
+    await act(master, "finish", { recipients: [a.h.id] });
+    await run(a, "economy", { op: "use", item: "rope", id: randomUUID() }, 400);
+    await run(a, "economy", { op: "use", item: "oil", id: randomUUID() });
+    await act(master, "cancel", {}, 409);
+    await act(master, "cancel", { keepSpent: true });
+    await run(b, "join", { characterId: b.h.id });
+    id = randomUUID();
+    const chest = {
+      ...spec,
+      tool: "burglar",
+      mode: "check",
+      formula: "1к20",
+      dc: 10,
+      success: { text: "Открыто", hp: 0, items: [] },
+      failure: {
+        text: "Сломано",
+        hp: -1,
+        items: [],
+        consume: true,
+        ends: false,
+      },
+    };
+    const give = (userId: string) =>
+      run(master, "economy", {
+        id: randomUUID(),
+        op: "grant",
+        userId,
+        item: "burglar",
+        qty: 1,
+      });
+    const inventory = async (who: typeof a) =>
+      (await run(master, "read")).members.find((m: any) => m.userId === who.uid)
+        .bag.items.burglar ?? 0;
+    await give(b.uid);
+    await act(master, "save", { spec: chest });
+    await act(master, "start", { heroId: a.h.id }, 409);
+    await give(a.uid);
+    await act(master, "start", { heroId: a.h.id });
+    const miss = { heroId: a.h.id, rolls: [1] };
+    await act(master, "roll", miss);
+    const attempt = await act(master, "finish");
+    expect(attempt.challenges[0]).toMatchObject({
+      phase: "active",
+      attempts: [{ result: "failure" }],
+    });
+    expect(await inventory(a)).toBe(0);
+    await act(master, "roll", miss, 409);
+    await act(master, "finish", {}, 400);
+    await act(a, "assign", { heroId: b.h.id }, 403);
+    await act(master, "assign", { heroId: b.h.id });
+    await act(master, "roll", { heroId: b.h.id, rolls: [20] });
+    const finished = await act(master, "finish");
+    expect(finished.challenges.find((c: any) => c.id === id)).toMatchObject({
+      phase: "done",
+      result: "success",
+    });
+    expect(await inventory(b)).toBe(1);
+    await act(master, "cancel");
+    expect(await inventory(a)).toBe(1);
+    id = randomUUID();
+    await act(master, "save", {
+      spec: {
+        ...chest,
+        success: {
+          ...chest.success,
+          ends: false,
+          consume: true,
+          items: [{ item: "torch", qty: 1 }],
+        },
+      },
+    });
+    await act(master, "start", { heroId: a.h.id });
+    await act(master, "roll", { heroId: a.h.id, rolls: [20] });
+    await act(master, "finish");
+    expect(await inventory(a)).toBe(0);
+    await act(master, "reset");
+    expect(await inventory(a)).toBe(1);
+    await act(master, "start", { heroId: a.h.id });
+    await act(master, "roll", miss);
+    await act(master, "finish");
+    await act(master, "close");
+    expect(await inventory(a)).toBe(0);
+    await act(master, "cancel");
+    expect(await inventory(a)).toBe(1);
+    id = randomUUID();
+    await act(master, "save", { spec: chest });
+    await act(master, "start", { heroId: a.h.id });
+    const removed = await act(master, "delete");
+    expect(removed.challenges.some((c: any) => c.id === id)).toBe(false);
+    id = randomUUID();
+    const cost = {
+      ...chest,
+      requires: "burglar",
+      tool: undefined,
+      quantity: 2,
+      consumable: true,
+    };
+    for (const quantity of [0, 1.2, -1, 1000])
+      await act(master, "save", { spec: { ...cost, quantity } }, 400);
+    await act(master, "save", { spec: cost });
+    await act(master, "start", { heroId: a.h.id }, 409);
+    await act(master, "start");
+    expect((await run(a, "read")).challenges[0]).toMatchObject({
+      phase: "active",
+      participants: [],
+      queued: true,
+    });
+    await act(master, "assign", { heroId: a.h.id }, 409);
+    await act(master, "roll", miss, 403);
+    await act(master, "close", {}, 409);
+    await give(a.uid);
+    await act(master, "assign", { heroId: a.h.id });
+    await act(master, "roll", miss);
+    await act(master, "finish");
+    expect(await inventory(a)).toBe(0);
+    await give(a.uid);
+    await act(master, "roll", miss, 409);
+    await give(a.uid);
+    await act(master, "roll", miss);
+    await act(master, "finish");
+    expect(await inventory(a)).toBe(0);
+    await act(master, "reset");
+    expect(await inventory(a)).toBe(4);
+    await act(master, "save", { spec: { ...cost, consumable: false } });
+    await act(master, "start", { heroId: b.h.id });
+    await act(master, "roll", { heroId: b.h.id, rolls: [1] });
+    await act(master, "finish");
+    expect(await inventory(b)).toBe(1);
+    await act(master, "reset");
+    await act(master, "save", {
+      spec: { ...cost, dc: null, success: undefined, failure: undefined },
+    });
+    await act(master, "start", { heroId: a.h.id });
+    await act(master, "roll", miss);
+    await act(master, "finish");
+    expect(await inventory(a)).toBe(2);
+    id = randomUUID();
+    await act(master, "save", {
+      spec: { ...cost, private: false, quantity: 3 },
+    });
+    await act(master, "start");
+    expect((await run(b, "read")).challenges[0].participants).toHaveLength(0);
+    await give(a.uid);
+    expect(
+      (await run(b, "read")).challenges[0].participants.map((p: any) => p.id),
+    ).toEqual([a.h.id]);
+    await act(master, "roll", miss);
+    await act(master, "finish");
+    expect(await inventory(a)).toBe(0);
+    await act(master, "reset");
+    id = randomUUID();
+    await act(master, "save", {
+      spec: { ...spec, mode: "story", requires: "tools", options: ["А", "Б"] },
+    });
+    await act(master, "start");
+    await act(master, "finish", { choice: "А" }, 409);
+    const encounter = randomUUID();
+    await run(master, "battle", {
+      op: "save",
+      id: encounter,
+      requires: "tools",
+      title: "У входа",
+      monsters: ["wolf"],
+    });
+    const announce = { id: encounter, op: "announce", revision: 0 };
+    await run(a, "battle", announce, 403);
+    await run(master, "battle", announce);
+    expect((await run(a, "read")).battles[0]).toMatchObject({
+      announced: true,
+      monsters: [],
+      fighters: [],
+    });
+    await run(
+      master,
+      "battle",
+      { id: encounter, op: "start", revision: 1 },
+      409,
+    );
+    await run(master, "economy", {
+      id: randomUUID(),
+      op: "grant",
+      userId: a.uid,
+      item: "tools",
+      qty: 1,
+    });
+    await act(master, "finish", { choice: "А" });
+    const started = await run(master, "battle", {
+      id: encounter,
+      op: "start",
+      revision: 1,
+    });
+    expect(started.battles[0].phase).toBe("active");
+    expect(started.battles[0].announced).toBeUndefined();
+    expect(await qty()).toBe(3);
+  } finally {
+    await app.close();
+  }
+}, 30000);
+it("проверяет все атаки бестиария и удвоение костей", () => {
+  expect(bestiary).toHaveLength(334);
+  for (const m of bestiary)
+    for (const a of m.attacks) {
+      expect(
+        !!dice(a.formula) || /^\d+$/.test(a.formula),
+        m.name + " " + a.formula,
+      ).toBe(true);
+    }
+  expect(critical("2к6+1к4+4")).toBe("4к6+2к4+4");
+  expect(hit([20, 1], "adv", 0, 30).critical).toBe(true);
+  expect(hit([20, 1], "dis", 30, 10).hit).toBe(false);
+});
+it("проверяет цепочки событий, ход боя, откат и смену игрового дня", async () => {
+  const app = await createApp();
+  try {
+    async function post(
+      cookie: string,
+      path: string,
+      body: object,
+      status = 200,
+    ) {
+      const r = await app.inject({
+        method: "POST",
+        url: "/api/" + path,
+        headers: { cookie },
+        payload: body,
+      });
+      expect(r.statusCode, r.body).toBe(status);
+      return r.json();
+    }
+    async function account(login: string) {
+      const r = await app.inject({
+        method: "POST",
+        url: "/api/register",
+        payload: {
+          login,
+          firstName: login,
+          lastName: "Тест",
+          gender: "other",
+          password: "testing12345",
+          confirm: "testing12345",
+        },
+      });
+      const cookie = "md_session=" + r.cookies[0].value;
+      const { draft } = await post(cookie, "draft", {});
+      const {
+        characters: [h],
+      } = await post(cookie, "characters", {
+        ...initial,
+        classId: login === "bob" ? "wizard" : "fighter",
+        firstName: login,
+        lastName: "Тест",
+        revision: draft.revision,
+      });
+      return { h, cookie, uid: r.json().user.id };
+    }
+    const [master, a, b] = await Promise.all(
+      ["owner", "alice", "bob"].map(account),
+    );
+    const { id: roomId } = await post(master.cookie, "rooms", {
+      action: "create",
+      name: "Тест",
+      private: false,
+    });
+    const run = (who: typeof a, action: string, cmd = {}, status = 200) =>
+      post(who.cookie, "rooms", { roomId, action, ...cmd }, status);
+    for (const p of [a, b]) await run(p, "join", { characterId: p.h.id });
+
+    const first = randomUUID(),
+      second = randomUUID();
+    const spec = {
+      title: "Ключ",
+      description: "Дверь",
+      formula: "1к20",
+      private: false,
+      stat: 1,
+      dc: 1,
+      tiers: [],
+      mode: "check",
+      success: {
+        text: "Путь открыт",
+        hp: 0,
+        items: [{ qty: 1, item: "rope" }],
+      },
+      failure: { text: "Ловушка", hp: -1, items: [] },
+    };
+    const act = (id: string, op: string, data = {}, status = 200) =>
+      run(master, "check", { op, id, ...data }, status);
+    await act(first, "save", { spec });
+    await act(second, "save", {
+      spec: { ...spec, after: first, requires: "rope" },
+    });
+    await act(first, "save", { spec: { ...spec, after: second } }, 400);
+    await act(second, "start", {}, 409);
+    await act(first, "start");
+    await act(first, "roll", { heroId: a.h.id, rolls: [20] });
+    await act(first, "roll", { heroId: b.h.id, rolls: [20] });
+    await act(first, "finish");
+    expect(JSON.stringify(await run(b, "read"))).toContain("Путь открыт");
+    expect(JSON.stringify(await run(b, "read"))).not.toContain("Ловушка");
+    await act(second, "start");
+    await act(second, "cancel");
+    const path = randomUUID(),
+      city = randomUUID(),
+      forest = randomUUID();
+    await act(path, "save", {
+      spec: {
+        ...spec,
+        mode: "story",
+        title: "Дым",
+        options: ["В город", "В лес"],
+      },
+    });
+    await act(city, "save", {
+      spec: { ...spec, location: "Город", after: path, outcome: "В город" },
+    });
+    await act(forest, "save", {
+      spec: { ...spec, location: "Лес", after: path, outcome: "В лес" },
+    });
+    await act(path, "start");
+    await act(path, "finish", { choice: "Иное" }, 400);
+    await act(path, "finish", { choice: "В город" });
+    await act(forest, "start", {}, 409);
+    await act(city, "start");
+    await act(city, "cancel");
+    const parallel = randomUUID(),
+      trigger = randomUUID(),
+      ambush = randomUUID();
+    await act(parallel, "save", { spec });
+    await act(trigger, "save", {
+      spec: {
+        ...spec,
+        private: true,
+        success: { ...spec.success, ends: false },
+      },
+    });
+    await run(master, "battle", {
+      op: "save",
+      monsters: ["wolf"],
+      title: "Засада",
+      id: ambush,
+      after: trigger,
+      outcome: "success",
+      auto: true,
+      opening: "outcome",
+    });
+    await act(parallel, "start");
+    await act(parallel, "roll", { heroId: b.h.id, rolls: [7] });
+    await act(trigger, "start", { heroId: a.h.id });
+    await act(trigger, "roll", { heroId: a.h.id, rolls: [20] });
+    expect((await act(trigger, "finish")).battles[0].phase).toBe("draft");
+    const auto = (await act(trigger, "close")).battles[0];
+    expect(auto.phase).toBe("active");
+    await act(parallel, "roll", { heroId: a.h.id, rolls: [7] }, 409);
+    const returned = await run(master, "battle", {
+      op: "reset",
+      revision: auto.revision,
+      id: ambush,
+    });
+    expect(returned.battles[0]).toMatchObject({
+      phase: "draft",
+      fighters: [],
+      opening: "outcome",
+    });
+    expect(
+      returned.challenges[0].participants.find((p: any) => p.id === b.h.id)
+        .rolls,
+    ).toEqual([7]);
+    await act(parallel, "delete");
+    await act(trigger, "cancel");
+    await run(master, "battle", {
+      op: "cancel",
+      id: ambush,
+      revision: returned.battles[0].revision,
+    });
+    for (const result of ["success", "failure"]) {
+      const parent = randomUUID(),
+        success = randomUUID(),
+        failure = randomUUID();
+      await act(parent, "save", {
+        spec: {
+          ...spec,
+          dc: 10,
+          private: true,
+          success: undefined,
+          failure: undefined,
+          tiers: [],
+        },
+      });
+      for (const [child, outcome] of [
+        [success, "success"],
+        [failure, "failure"],
+      ]) {
+        await act(child, "save", {
+          spec: { ...spec, private: true, auto: true, after: parent, outcome },
+        });
+      }
+      await act(parent, "start", { heroId: a.h.id });
+      await act(parent, "roll", {
+        heroId: a.h.id,
+        rolls: [result === "success" ? 20 : 1],
+      });
+      const branches = (await act(parent, "finish")).challenges;
+      for (const [child, outcome] of [
+        [success, "success"],
+        [failure, "failure"],
+      ]) {
+        expect(branches.find((c: any) => c.id === child)?.phase).toBe(
+          result === outcome ? "active" : "draft",
+        );
+        await act(child, "cancel");
+      }
+    }
+    const id = randomUUID();
+    await run(master, "economy", {
+      id: randomUUID(),
+      op: "grant",
+      item: "healing",
+      qty: 1,
+      userId: a.uid,
+      reason: "Тест",
+    });
+    await run(master, "battle", {
+      op: "save",
+      monsters: ["wolf", "wolf"],
+      title: "Стая",
+      location: "Поле",
+      opening: "outcome",
+      id,
+      after: first,
+    });
+    expect((await run(a, "read")).battles).toHaveLength(0);
+    let battle: Battle = (
+      await run(master, "battle", { op: "start", id, revision: 0, exclude: [] })
+    ).battles[0];
+    expect(battle.opening).toBe("heroes");
+    const wolves = battle.fighters.filter((f) => f.monster);
+    expect(wolves[0].initiative).toBe(wolves[1].initiative);
+    expect(battle.fighters).toHaveLength(4);
+    async function step(op: string, data = {}, who = master, status = 200) {
+      const result = await run(
+        who,
+        "battle",
+        { id, revision: battle.revision, op, ...data },
+        status,
+      );
+      if (status === 200) battle = result.battles[0];
+    }
+    async function turn(id: string) {
+      for (let i = 0; i < 5 && battle.fighters[battle.index].id !== id; i++)
+        await step("end");
+      expect(battle.fighters[battle.index].id).toBe(id);
+    }
+    await turn(wolves[0].id);
+    await run(
+      a,
+      "economy",
+      {
+        id: randomUUID(),
+        op: "transfer",
+        userId: b.uid,
+        item: "healing",
+        qty: 1,
+        battleRevision: battle.revision,
+      },
+      409,
+    );
+    const attack = { attack: 0, target: a.h.id, rolls: [20], mode: "normal" };
+    await step("attack", attack, a, 403);
+    await step("attack", attack);
+    expect(battle.pending?.formula).toBe("4к4+2");
+    expect((await run(a, "read")).battles[0].pending).toEqual(battle.pending);
+    const revision = battle.revision;
+    await step("damage", { rolls: [4] });
+    await step("damage", { revision, rolls: [4] }, master, 409);
+    await turn(a.h.id);
+    await step(
+      "request",
+      { actionType: "use", item: "healing", target: a.h.id },
+      a,
+    );
+    await step("use", { roll: 2 }, a, 403);
+    await step("use", { roll: 2 });
+    expect(battle.fighters.find((f) => f.id === a.h.id)?.hp).toBe(a.h.hp - 2);
+    await turn(b.h.id);
+    await step(
+      "request",
+      { actionType: "attack", target: wolves[1].id, attack: 0, mode: "normal" },
+      b,
+    );
+    await step("attack", { rolls: battle.round === 1 ? [1, 1] : [1] });
+    expect(battle.last).toContain("промах");
+    const slots = async () =>
+      (await run(b, "read")).members.find((m: any) => m.userId === b.uid).bag
+        .slots;
+    await turn(b.h.id);
+    const cast = {
+      actionType: "cast",
+      spell: "missile",
+      target: wolves[1].id,
+      mode: "normal",
+    };
+    await step("request", { ...cast, spell: "cure" }, b, 400);
+    await step("request", cast, b);
+    await step("cast", {}, b, 403);
+    await step("cast");
+    expect(await slots()).toBe(1);
+    await step("damage", { rolls: [3] });
+    await turn(b.h.id);
+    await step("request", { ...cast, spell: "fire" }, b);
+    await step("cast", { rolls: [1] });
+    expect(await slots()).toBe(1);
+    await step("adjust", { target: a.h.id, delta: -(a.h.hp - 2) });
+    await turn(a.h.id);
+    await step("death", { roll: 1 });
+    expect(battle.fighters.find((f) => f.id === a.h.id)?.failure).toBe(2);
+    await step("cancel");
+    expect(await slots()).toBe(2);
+    const econ = (who: typeof b, op: string, status = 200) =>
+      run(
+        who,
+        "economy",
+        { id: randomUUID(), userId: b.uid, characterId: b.h.id, op },
+        status,
+      );
+    await econ(b, "spendSlot");
+    await econ(b, "restoreSlot", 403);
+    await econ(master, "restoreSlot");
+    expect(await slots()).toBe(2);
+    await econ(b, "spendSlot");
+    const restored = (await run(a, "read")).members.find(
+      (m: any) => m.userId === a.uid,
+    );
+    expect(restored.hp).toBe(a.h.hp);
+    expect(restored.bag.items.healing).toBe(1);
+    await run(master, "hp", { id: randomUUID(), userId: a.uid, delta: -4 });
+    const rest = {
+      op: "short",
+      day: 1,
+      rests: 0,
+      heroes: { [a.h.id]: { rolls: [10] }, [b.h.id]: { recover: true } },
+    };
+    await run(a, "rest", rest, 403);
+    await run(master, "rest", rest);
+    expect(await slots()).toBe(2);
+    await run(master, "rest", { ...rest, rests: 1 }, 400);
+    await run(master, "rest", { ...rest, rests: 1, heroes: {} });
+    await run(master, "rest", { ...rest, rests: 2, heroes: {} }, 400);
+    const tomorrow = await run(master, "rest", {
+      op: "long",
+      day: 1,
+      rests: 2,
+    });
+    expect(tomorrow.day).toBe(2);
+    expect(tomorrow.rests).toBe(0);
+    const duel = randomUUID();
+    await run(master, "battle", {
+      op: "save",
+      monsters: ["rat"],
+      title: "Подвал",
+      id: duel,
+    });
+    let fight = (
+      await run(master, "battle", {
+        op: "start",
+        id: duel,
+        revision: 0,
+        exclude: [],
+      })
+    ).battles[0];
+    for (let i = 0; i < 3 && fight.fighters[fight.index].id !== a.h.id; i++)
+      fight = (
+        await run(master, "battle", {
+          op: "end",
+          id: duel,
+          revision: fight.revision,
+        })
+      ).battles[0];
+    const transfer = {
+      id: randomUUID(),
+      op: "transfer",
+      userId: b.uid,
+      item: "healing",
+      qty: 1,
+      battleRevision: fight.revision,
+    };
+    const moved = await run(a, "economy", transfer);
+    expect(moved.battles[0].actions).toHaveLength(0);
+    expect(
+      moved.members.find((m: any) => m.userId === b.uid).bag.items.healing,
+    ).toBe(1);
+    expect((await run(a, "economy", transfer)).battles[0].revision).toBe(
+      fight.revision + 1,
+    );
+    expect(
+      tomorrow.members.find((m: any) => m.userId === a.uid).bag.spentDice,
+    ).toBe(0);
+  } finally {
+    await app.close();
+  }
+}, 30000);
+it("даёт эльфам расовый заговор и учитывает подготовку заклинаний жреца", () => {
+  const h = { ...sheet(initial, [14, 14, 14, 14, 14, 14]), id: "a" };
+  const bag = starter(h);
+  expect(spellbook(h, bag).spells).toHaveLength(0);
+  expect(
+    spellbook({ ...h, race: "elf", classId: "rogue" }, bag).spells[0].level,
+  ).toBe(0);
+  const cleric = spellbook({ ...h, classId: "cleric" }, bag);
+  expect(cleric.prepared).toHaveLength(3);
+  expect(cleric.spells.find((s) => s.id === "cure")?.kind).toBe("heal");
+});

@@ -1,0 +1,1142 @@
+import { Rest } from "./Rest";
+import { LootToast } from "./LootToast";
+import { Sessions } from "./Sessions";
+import { Backpack } from "lucide-react";
+import { DiceFields, sums } from "./DiceFields";
+import { dice } from "./dice";
+import { Checks, History } from "./ChecksPanel";
+import { Packs } from "./Packs";
+import type { Pack } from "./equipment";
+import { Inventory, Exchanges } from "./Inventory";
+import { useState, useEffect, useRef } from "react";
+import { io } from "socket.io-client";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  Crown,
+  Lock,
+  Globe,
+  Copy,
+  QrCode,
+  Heart,
+  Swords,
+  HeartPulse,
+  ScrollText,
+  Users,
+  ChevronRight,
+  Shield,
+  DoorOpen,
+  Plus,
+  UserRound,
+  ArrowLeft,
+  Check,
+  X,
+} from "lucide-react";
+import { fullName, uuid, type Room, type Listing } from "./rooms";
+import { type Profile, type Character, classes, races } from "./rules";
+import { api } from "./api";
+import { Effect } from "./Effect";
+import { Portrait, Summary } from "./Sheet";
+import "./rooms.css";
+
+const captions = {
+  master: "Мастер",
+  active: "В игре",
+  inactive: "Неактивен",
+  pending: "Ожидает решения",
+  guest: "Открыта",
+  revoked: "Доступ отозван",
+  rejected: "Заявка отклонена",
+};
+const link = (id: string) => location.origin + "/#room=" + id;
+const describe = (h: Character) =>
+  races[h.race].name + " · " + classes[h.classId].name + " · Ур. " + h.level;
+function Hero({ h, onClick }: { h: Character; onClick: () => void }) {
+  return (
+    <button className="card" onClick={onClick}>
+      <Portrait race={h.race} />
+      <div>
+        <b>{fullName(h)}</b>
+        <p>{describe(h)}</p>
+      </div>
+      <ChevronRight />
+    </button>
+  );
+}
+function Invite({ room }: { room: Room }) {
+  const [copied, mark] = useState(""),
+    [qr, toggle] = useState(false);
+  const copy = async (s: string) => {
+    try {
+      await navigator.clipboard.writeText(s);
+      mark(s);
+    } catch {
+      prompt("Скопируйте приглашение", s);
+    }
+  };
+  return (
+    <section>
+      <h2>
+        <QrCode />
+        Приглашение
+      </h2>
+      <code>{room.id}</code>
+      <div className="row">
+        <button onClick={() => copy(room.id)}>
+          {copied === room.id ? <Check /> : <Copy />}Код
+        </button>
+        <button onClick={() => copy(link(room.id))}>
+          {copied === link(room.id) ? <Check /> : <Copy />}Ссылка
+        </button>
+        <button aria-expanded={qr} onClick={() => toggle(!qr)}>
+          QR
+        </button>
+      </div>
+      {qr && (
+        <div className="qr">
+          <QRCodeSVG size={192} marginSize={4} value={link(room.id)} />
+          {["127.0.0.1", "localhost"].includes(location.hostname) && (
+            <p>Локальная ссылка работает только на этом компьютере.</p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+function Privacy({
+  value,
+  choose,
+}: {
+  value: boolean;
+  choose: (v: boolean) => void;
+}) {
+  return (
+    <>
+      <div className="row access">
+        {[true, false].map((v) => (
+          <button
+            type="button"
+            key={String(v)}
+            aria-pressed={value === v}
+            onClick={() => choose(v)}
+          >
+            {v ? <Lock /> : <Globe />}
+            {v ? "Приватная" : "Публичная"}
+          </button>
+        ))}
+      </div>
+      <p>
+        {value
+          ? "Вход по приглашению после подтверждения мастера."
+          : "Видна в каталоге. Вход без согласования."}
+      </p>
+    </>
+  );
+}
+
+export function Rooms({
+  profile,
+  newHero,
+}: {
+  profile: Profile;
+  newHero: () => void;
+}) {
+  const { characters, user } = profile;
+  const [initial] = useState(location.hash);
+  const fromInvite = initial.startsWith("#room=");
+  const [selected, select] = useState(
+    initial.startsWith("#catalog=") ? initial.slice(9) : "",
+  );
+  const [room, set] = useState<Room>(),
+    [rooms, list] = useState<Listing[]>();
+  const [privateRoom, privacy] = useState(true),
+    [code, type] = useState("");
+  const [busy, wait] = useState(false),
+    [error, fail] = useState(""),
+    [online, connected] = useState(false);
+  const [bagFor, openBag] = useState(""),
+    [formula, formulaSet] = useState(""),
+    [manual, toggle] = useState(false);
+  const [page, show] = useState("overview"),
+    [focus, inspect] = useState(""),
+    [sign, mode] = useState(0),
+    [switchId, swap] = useState("");
+  const command = useRef(""),
+    lock = useRef(false),
+    mounted = useRef(true);
+  const seq = useRef(0),
+    current = useRef(fromInvite ? initial.slice(6) : "");
+  const chosen = characters.find((h) => h.id === selected);
+  const gm = initial === "#master" || initial === "#rooms";
+  const [packs, loadPacks] = useState<Pack[]>([]);
+  useEffect(() => {
+    if (gm || room?.role === "master")
+      api<{ sets: Pack[] }>("sets")
+        .then((data) => loadPacks(data.sets))
+        .catch(report);
+  }, [gm, room?.role]);
+  function report(e: any) {
+    if (!mounted.current) return;
+    if (e.status === 401) {
+      location.reload();
+      return;
+    }
+    fail(e.message === "Failed to fetch" ? "Нет связи с сервером" : e.message);
+  }
+  function update(data: Room) {
+    if (!mounted.current) return;
+    current.current = data.id;
+    set(data);
+    history.replaceState(null, "", "#room=" + data.id);
+  }
+  const needsRefresh = useRef(false);
+  async function refresh() {
+    if (lock.current) {
+      needsRefresh.current = true;
+      return;
+    }
+    const n = ++seq.current;
+    try {
+      if (!current.current) {
+        const data = await api<{ rooms: Listing[] }>("rooms");
+        if (n === seq.current && mounted.current) list(data.rooms);
+        return;
+      }
+      const result = await api<Room>("rooms", {
+        roomId: current.current,
+        action: "read",
+      });
+      if (n !== seq.current || !mounted.current) return;
+      update(result);
+    } catch (e) {
+      if (n === seq.current) report(e);
+    }
+  }
+  async function send(
+    action: string,
+    params: Record<string, unknown> = {},
+    after?: () => void,
+  ) {
+    if (lock.current) return;
+    lock.current = true;
+    wait(true);
+    fail("");
+    seq.current++;
+    try {
+      const result = await api<Room>("rooms", {
+        action,
+        roomId: current.current,
+        ...params,
+      });
+      if (!mounted.current) return;
+      if (action === "leave") {
+        location.hash = "rooms";
+        return;
+      }
+      update(result);
+      if (
+        action === "read" &&
+        result.status === "inactive" &&
+        result.characterId === selected
+      ) {
+        update(await api<Room>("rooms", { action: "join", roomId: result.id }));
+      }
+      after?.();
+    } catch (e) {
+      report(e);
+    } finally {
+      lock.current = false;
+      wait(false);
+      if (needsRefresh.current && mounted.current) {
+        needsRefresh.current = false;
+        void refresh();
+      }
+    }
+  }
+  useEffect(() => {
+    mounted.current = true;
+    const socket = io("/rooms", { transports: ["websocket"], forceNew: true });
+    const sync = () => {
+      if (!socket.connected) socket.connect();
+      void refresh();
+    };
+    socket
+      .on("connect", () => {
+        connected(true);
+        sync();
+      })
+      .on("refresh", () => refresh())
+      .on("catalog", () => {
+        if (!current.current) void refresh();
+      })
+      .on("disconnect", () => connected(false))
+      .on("connect_error", () => connected(false));
+    const onVisibility = () => {
+      if (!document.hidden) sync();
+    };
+    const offline = () => {
+      socket.disconnect();
+      connected(false);
+    };
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", sync);
+    document.addEventListener("visibilitychange", onVisibility);
+    let retries = 0;
+    const timer = setInterval(() => {
+      if (!current.current || !socket.connected || ++retries % 3 === 0) sync();
+    }, 10000);
+    void refresh();
+    return () => {
+      mounted.current = false;
+      seq.current++;
+      clearInterval(timer);
+      socket.disconnect();
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", sync);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  const returning = useRef(fromInvite);
+  useEffect(() => {
+    if (!room || !returning.current) return;
+    returning.current = false;
+    if (room.status === "inactive") void send("join");
+  }, [room]);
+  useEffect(() => {
+    if (!room || room.status !== "active") return;
+    const beat = () => {
+      if (!navigator.onLine || !mounted.current) return;
+      api<{ active: boolean }>("rooms", {
+        action: "heartbeat",
+        roomId: room.id,
+      })
+        .then((result) => {
+          if (!result.active && mounted.current) void refresh();
+        })
+        .catch(report);
+    };
+    beat();
+    const t = setInterval(beat, 10000);
+    return () => clearInterval(t);
+  }, [room?.id, room?.status]);
+  function open(id: string) {
+    if (!uuid.test(id)) {
+      fail("Введите UUID комнаты или ссылку на неё");
+      return;
+    }
+    location.hash = "room=" + id;
+  }
+  const back = () => {
+    location.hash = "rooms";
+  };
+  function cards(values: Listing[]) {
+    return values.map((v) => (
+      <button className="card" key={v.id} onClick={() => open(v.id)}>
+        {v.private ? <Lock /> : <Globe />}
+        <div>
+          <b>{v.name}</b>
+          <p>
+            {captions[v.status]}
+            {v.private ? " · Приватная" : " · Публичная"}
+          </p>
+        </div>
+        <ChevronRight />
+      </button>
+    ));
+  }
+  const master = room?.role === "master";
+  const inside =
+    room && (master || room.status === "active" || room.status === "inactive");
+  const member = room?.members.find((m) => m.userId === focus);
+  const focusedBag = master && member && bagFor === member.character.id;
+  const mine = room?.members.find((m) => m.userId === user.id);
+  const other = characters.filter((h) => h.id !== mine?.character.id);
+  function changeTab(p: string) {
+    show(p);
+    openBag("");
+    inspect("");
+    mode(0);
+    fail("");
+  }
+  const roster = room && (
+    <section>
+      <h2>
+        <Users />
+        Участники партии <small>{room.members.length}</small>
+      </h2>
+      {!room.members.length && (
+        <p>В партии пока никого нет. Поделитесь приглашением с игроками.</p>
+      )}
+      {room.members.map((m) => (
+        <button
+          key={m.character.id}
+          className="hero"
+          onClick={() => {
+            inspect(m.userId);
+            mode(0);
+          }}
+        >
+          <Effect hp={m.hp} />
+          <Portrait race={m.character.race} />
+          <span className="name">
+            {fullName(m.character)}
+            <small>
+              {classes[m.character.classId].name} ·{" "}
+              <span className={m.active ? "on" : ""}>
+                {m.dead ? "Погиб" : m.active ? "В игре" : "Неактивен"}
+              </span>
+            </small>
+          </span>
+          <span
+            className="health"
+            style={{
+              color: m.hp / m.character.hp < 0.5 ? "#f6b765" : "#59d6ac",
+            }}
+          >
+            <span>
+              <Heart fill="currentColor" />
+              <span data-testid="room-hp">
+                {m.hp} / {m.character.hp}
+              </span>
+            </span>
+            <progress max={m.character.hp} value={m.hp} />
+          </span>
+          <span className="ac">
+            <Shield />
+            {m.character.ac}
+          </span>
+          <ChevronRight />
+        </button>
+      ))}
+    </section>
+  );
+  const journal = room && (
+    <section>
+      <h2>
+        <ScrollText />
+        Лента действий
+      </h2>
+      {room.events.map((e) => (
+        <div className="entry" key={e.id}>
+          <span>{e.text}</span>
+          <time title={new Date(e.at).toLocaleDateString("ru")}>
+            {new Date(e.at).toLocaleTimeString("ru", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </time>
+        </div>
+      ))}
+    </section>
+  );
+  const swapBox = room && mine && other.length > 0 && (
+    <section>
+      <h2>
+        <UserRound />
+        Смена героя
+      </h2>
+      {room.pendingCharacterId ? (
+        <>
+          <p>Мастер рассматривает заявку на смену героя.</p>
+          <button onClick={() => send("cancel")}>Отменить заявку</button>
+        </>
+      ) : (
+        <>
+          <select
+            aria-label="Новый герой"
+            value={switchId}
+            onChange={(e) => swap(e.target.value)}
+          >
+            <option value="">Выберите персонажа</option>
+            {other.map((h) => (
+              <option key={h.id} value={h.id}>
+                {fullName(h)}
+              </option>
+            ))}
+          </select>
+          <button
+            disabled={!switchId}
+            onClick={() =>
+              send("join", { characterId: switchId }, () => swap(""))
+            }
+          >
+            Запросить смену у мастера
+          </button>
+        </>
+      )}
+    </section>
+  );
+  return (
+    <div className="rooms">
+      {error && <p role="alert">{error}</p>}
+      <fieldset disabled={busy}>
+        {!room ? (
+          fromInvite ? (
+            <section>
+              <button onClick={back}>
+                <ArrowLeft />К персонажам
+              </button>
+              {!error && <p>Открываем приглашение…</p>}
+            </section>
+          ) : gm ? (
+            <>
+              <div className="banner">
+                <strong>КАМПАНИИ</strong>
+                <h1>Комнаты</h1>
+              </div>
+              <div className="room-grid">
+                <div className="pile">
+                  <section>
+                    <h2>
+                      <DoorOpen />
+                      Мои комнаты
+                    </h2>
+                    {rooms && cards(rooms.filter((r) => r.role !== "public"))}
+                    {rooms && !rooms.some((r) => r.role !== "public") && (
+                      <p>Здесь появятся ваши кампании.</p>
+                    )}
+                  </section>
+                  <section>
+                    <h2>
+                      <Globe />
+                      Публичные комнаты
+                    </h2>
+                    {rooms && cards(rooms.filter((r) => r.role === "public"))}
+                    {rooms && !rooms.some((r) => r.role === "public") && (
+                      <p>Нет открытых кампаний.</p>
+                    )}
+                  </section>
+                  <Packs packs={packs} update={loadPacks} />
+                </div>
+                <div className="pile">
+                  {" "}
+                  <section>
+                    <h2>
+                      <QrCode />
+                      По приглашению
+                    </h2>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        open(code.trim().split("#room=").pop()!.trim());
+                      }}
+                    >
+                      <label>
+                        Код комнаты или ссылка
+                        <input
+                          required
+                          value={code}
+                          onChange={(e) => type(e.target.value)}
+                          placeholder="UUID комнаты"
+                        />
+                      </label>
+                      <button className="primary">Открыть комнату</button>
+                    </form>
+                  </section>
+                  <section>
+                    <h2>
+                      <Plus />
+                      Новая комната
+                    </h2>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void send("create", {
+                          name: new FormData(e.currentTarget).get("roomName"),
+                          private: privateRoom,
+                          setIds: new FormData(e.currentTarget).getAll(
+                            "packId",
+                          ),
+                        });
+                      }}
+                    >
+                      <label>
+                        Название
+                        <input
+                          name="roomName"
+                          placeholder="Например, Зимнее проклятие"
+                          maxLength={70}
+                          required
+                        />
+                      </label>
+                      <Privacy value={privateRoom} choose={privacy} />
+                      {packs.length > 0 && (
+                        <>
+                          <h3>Дополнительные наборы</h3>
+                          {packs.map((p) => (
+                            <label key={p.id} className="pack-check">
+                              <input
+                                name="packId"
+                                type="checkbox"
+                                value={p.id}
+                              />
+                              {p.name} · v{p.version}
+                            </label>
+                          ))}
+                        </>
+                      )}
+                      <button className="primary">Создать комнату</button>
+                    </form>
+                  </section>
+                </div>
+              </div>
+            </>
+          ) : chosen ? (
+            <>
+              <div className="banner">
+                <strong>{describe(chosen)}</strong>
+                <h1>{fullName(chosen)}</h1>
+              </div>
+              <section>
+                <div className="row">
+                  <Portrait race={chosen.race} />
+                  <h2>Лист персонажа</h2>
+                </div>
+                <Summary hero={chosen} />
+                <h3>Стартовое снаряжение</h3>
+                <p>{chosen.items.join(", ")}</p>
+                <button onClick={() => (location.hash = "home")}>
+                  <ArrowLeft />К персонажам
+                </button>
+              </section>
+            </>
+          ) : (
+            <p>Персонаж не найден</p>
+          )
+        ) : (
+          <>
+            <div className="banner">
+              <strong>
+                {room.private ? "ПРИВАТНАЯ" : "ПУБЛИЧНАЯ"} КОМНАТА
+              </strong>
+              <h1>{room.name}</h1>
+              <div className="row">
+                {master ? (
+                  <>
+                    <Crown />
+                    Мастер
+                  </>
+                ) : (
+                  <>
+                    <Users />
+                    {captions[room.status]}
+                  </>
+                )}
+                <span className={online ? "on" : ""}>
+                  {online ? "В сети" : "Нет связи"}
+                </span>
+              </div>
+            </div>
+            {!inside ? (
+              <section className="join">
+                {room.status === "revoked" ? (
+                  <h2>Мастер отозвал доступ</h2>
+                ) : room.status === "pending" ? (
+                  <>
+                    <h2>Заявка отправлена</h2>
+                    <p>Комната откроется после подтверждения мастера.</p>
+                    <button onClick={() => send("cancel")}>
+                      Отменить заявку
+                    </button>
+                  </>
+                ) : chosen ? (
+                  <>
+                    <h2>{fullName(chosen)}</h2>
+                    <p>{describe(chosen)}</p>
+                    <button
+                      className="primary"
+                      onClick={() => send("join", { characterId: chosen.id })}
+                    >
+                      {room.private ? "Подать заявку" : "Войти в комнату"}
+                    </button>
+                    <button onClick={() => select("")}>
+                      Выбрать другого героя
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <h2>Выберите персонажа</h2>
+                    {characters.map((h) => (
+                      <Hero key={h.id} h={h} onClick={() => select(h.id)} />
+                    ))}
+                    {characters.length < 20 && (
+                      <button className="primary" onClick={newHero}>
+                        <Plus />
+                        {profile.draft
+                          ? "Продолжить создание"
+                          : "Создать персонажа"}
+                      </button>
+                    )}
+                  </>
+                )}
+                <button onClick={back}>
+                  <ArrowLeft />
+                  Назад
+                </button>
+              </section>
+            ) : (
+              <>
+                <div className="row subtabs">
+                  {[
+                    "Обзор",
+                    "Участники",
+                    "Инвентарь",
+                    "События",
+                    "История событий",
+                  ].map((label, i) => {
+                    const key = [
+                      "overview",
+                      "party",
+                      "inventory",
+                      "checks",
+                      "log",
+                    ][i];
+                    return (
+                      <button
+                        key={key}
+                        aria-pressed={page === key}
+                        onClick={() => changeTab(key)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                  {!master &&
+                    (room.status === "inactive" ? (
+                      <button className="primary" onClick={() => send("join")}>
+                        Вернуться в игру
+                      </button>
+                    ) : (
+                      <button onClick={() => send("leave")}>
+                        <DoorOpen />
+                        Покинуть комнату
+                      </button>
+                    ))}
+                </div>
+                {room.potions.map((p) => {
+                  const item = room.catalog.find((i) => i.id === p.item)!;
+                  const label = (id: string) => {
+                    const m = room.members.find((m) => m.character.id === id);
+                    return m ? fullName(m.character) : "Недоступен";
+                  };
+                  return (
+                    <section key={p.id}>
+                      <b>
+                        {item.name} · {label(p.actor)} → {label(p.target)}
+                      </b>
+                      {master ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            send("potion", {
+                              op: "apply",
+                              id: p.id,
+                              roll: Number(
+                                new FormData(e.currentTarget).get("roll"),
+                              ),
+                            });
+                          }}
+                        >
+                          <label>
+                            Сумма {item.dice}к4 без бонуса
+                            <input
+                              type="number"
+                              name="roll"
+                              required
+                              min={item.dice}
+                              max={item.dice! * 4}
+                            />
+                          </label>
+                          <button>Подтвердить лечение</button>
+                        </form>
+                      ) : (
+                        <p>Ожидание броска мастера</p>
+                      )}
+                      <button
+                        onClick={() =>
+                          send("potion", { op: "cancel", id: p.id })
+                        }
+                      >
+                        Отменить лечение
+                      </button>
+                    </section>
+                  );
+                })}
+                {room.trades.length > 0 && (
+                  <Exchanges room={room} uid={user.id} send={send} />
+                )}
+                {master && room.requests.length > 0 && (
+                  <section className="requests">
+                    <h2>Заявки · {room.requests.length}</h2>
+                    {room.requests.map((a) => (
+                      <div className="row application" key={a.userId}>
+                        <Portrait race={a.character.race} />
+                        <div>
+                          {fullName(a.character)}
+                          <p>
+                            {a.login} ·{" "}
+                            {room.members.some((m) => m.userId === a.userId)
+                              ? "Смена героя"
+                              : describe(a.character)}
+                          </p>
+                        </div>
+                        <button
+                          className="primary"
+                          onClick={() =>
+                            send("approve", {
+                              userId: a.userId,
+                              characterId: a.character.id,
+                            })
+                          }
+                        >
+                          Подтвердить
+                        </button>
+                        <button
+                          onClick={() =>
+                            send("reject", {
+                              userId: a.userId,
+                              characterId: a.character.id,
+                            })
+                          }
+                        >
+                          Отклонить
+                        </button>
+                      </div>
+                    ))}
+                  </section>
+                )}
+                <LootToast room={room} uid={user.id} />
+                {page !== "checks" &&
+                  room.battles
+                    .filter((b) => b.phase === "active" || b.announced)
+                    .map((b) => (
+                      <button
+                        key={b.id}
+                        className="activeChallenge"
+                        onClick={() => changeTab("checks")}
+                      >
+                        {b.announced ? (
+                          "Ожидает начала · " + b.title
+                        ) : (
+                          <>
+                            Идёт бой · {b.title} · Раунд {b.round} · Ходит{" "}
+                            {b.fighters[b.index].name}
+                          </>
+                        )}
+                        <ChevronRight />
+                      </button>
+                    ))}
+                {page !== "checks" &&
+                  room.challenges
+                    .filter((c) => c.phase === "active")
+                    .map((c) => (
+                      <button
+                        key={c.id}
+                        className="activeChallenge"
+                        onClick={() => {
+                          changeTab("checks");
+                          requestAnimationFrame(() =>
+                            document
+                              .getElementById("scene-" + c.id)
+                              ?.scrollIntoView({ block: "start" }),
+                          );
+                        }}
+                      >
+                        {c.mode === "story"
+                          ? "Решение партии"
+                          : "Идёт проверка"}{" "}
+                        · {c.title}
+                        {c.location && " · " + c.location}
+                        <ChevronRight />
+                      </button>
+                    ))}
+                {page === "checks" ? (
+                  <Checks room={room} uid={user.id} send={send} />
+                ) : focusedBag ? (
+                  <>
+                    <button className="secondary" onClick={() => openBag("")}>
+                      <ArrowLeft />К карточке · {fullName(member.character)}
+                    </button>
+                    <Inventory
+                      fixed={member}
+                      room={room}
+                      uid={user.id}
+                      send={send}
+                    />
+                  </>
+                ) : page === "inventory" ? (
+                  <Inventory room={room} uid={user.id} send={send} />
+                ) : page === "log" ? (
+                  <div className="room-grid checks">
+                    <History room={room} uid={user.id} send={send} />
+                    <div className="pile">
+                      <Sessions room={room} send={send} />
+                      {journal}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="room-grid">
+                    <div className="pile">
+                      {page === "overview" && (
+                        <Rest
+                          key={room.day + "-" + room.rests}
+                          room={room}
+                          send={send}
+                        />
+                      )}
+                      {roster}
+                    </div>
+                    <div className="pile">
+                      {member ? (
+                        <section className="details">
+                          <button
+                            className="more"
+                            aria-label="Закрыть"
+                            onClick={() => inspect("")}
+                          >
+                            <X />
+                          </button>
+                          <Portrait race={member.character.race} />
+                          <h2>{fullName(member.character)}</h2>
+                          <p>{describe(member.character)}</p>
+                          {master && (
+                            <>
+                              <div className="row">
+                                {page === "party" && (
+                                  <button
+                                    onClick={() => openBag(member.character.id)}
+                                  >
+                                    <Backpack />
+                                    Инвентарь
+                                  </button>
+                                )}
+                                {[-1, 1].map((n) => (
+                                  <button
+                                    key={n}
+                                    onClick={() => {
+                                      mode(n);
+                                      toggle(false);
+                                      formulaSet("");
+                                      command.current = crypto.randomUUID();
+                                    }}
+                                  >
+                                    {n < 0 ? (
+                                      <>
+                                        <Swords />
+                                        Нанести урон
+                                      </>
+                                    ) : (
+                                      <>
+                                        <HeartPulse />
+                                        Лечение
+                                      </>
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
+                              {sign !== 0 && (
+                                <form
+                                  key={sign}
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    void send(
+                                      "hp",
+                                      {
+                                        id: command.current,
+                                        userId: member.userId,
+                                        characterId: member.character.id,
+                                        ...(manual
+                                          ? {
+                                              formula,
+                                              sign,
+                                              rolls: sums(e.currentTarget),
+                                            }
+                                          : {
+                                              delta:
+                                                sign *
+                                                Number(
+                                                  new FormData(
+                                                    e.currentTarget,
+                                                  ).get("amount"),
+                                                ),
+                                            }),
+                                      },
+                                      () => mode(0),
+                                    );
+                                  }}
+                                >
+                                  <label className="pack-check">
+                                    <input
+                                      type="checkbox"
+                                      checked={manual}
+                                      onChange={(e) => {
+                                        toggle(e.target.checked);
+                                        command.current = crypto.randomUUID();
+                                      }}
+                                    />
+                                    По формуле
+                                  </label>
+                                  {manual ? (
+                                    <div
+                                      onChange={() =>
+                                        (command.current = crypto.randomUUID())
+                                      }
+                                    >
+                                      <label>
+                                        Формула
+                                        <input
+                                          list="weapons"
+                                          required
+                                          placeholder="2к6+1к4+4"
+                                          value={formula}
+                                          onChange={(e) =>
+                                            formulaSet(e.target.value)
+                                          }
+                                        />
+                                      </label>
+                                      <datalist id="weapons">
+                                        {room.catalog
+                                          .filter((i) => i.damage)
+                                          .map((i) => (
+                                            <option key={i.id} value={i.damage}>
+                                              {i.name}
+                                            </option>
+                                          ))}
+                                      </datalist>
+                                      <DiceFields
+                                        formula={formula}
+                                        key={formula}
+                                      />
+                                    </div>
+                                  ) : (
+                                    <label>
+                                      {sign < 0 ? "Урон" : "Лечение"}
+                                      <input
+                                        name="amount"
+                                        type="number"
+                                        min={1}
+                                        max={999}
+                                        required
+                                        autoFocus
+                                        inputMode="numeric"
+                                        onChange={() =>
+                                          (command.current =
+                                            crypto.randomUUID())
+                                        }
+                                      />
+                                    </label>
+                                  )}
+                                  <button
+                                    className="primary"
+                                    disabled={
+                                      !online || (manual && !dice(formula))
+                                    }
+                                  >
+                                    Применить
+                                  </button>
+                                </form>
+                              )}
+                            </>
+                          )}
+                          <Summary
+                            hero={{ ...member.character, hp: member.hp }}
+                          />
+                          <h3>Снаряжение</h3>
+                          <p>{member.character.items.join(", ")}</p>
+                          {master && (
+                            <button
+                              className="danger"
+                              onClick={() => {
+                                if (confirm("Отозвать доступ игрока?"))
+                                  void send(
+                                    "revoke",
+                                    { userId: member.userId },
+                                    () => inspect(""),
+                                  );
+                              }}
+                            >
+                              Отозвать доступ
+                            </button>
+                          )}
+                        </section>
+                      ) : page === "party" ? (
+                        <section>
+                          <h2>Лист персонажа</h2>
+                          <p>Выберите участника в списке.</p>
+                        </section>
+                      ) : null}
+                      {master && page === "overview" && (
+                        <>
+                          <Invite room={room} />
+                          <section>
+                            <h2>
+                              <Backpack />
+                              Наборы комнаты
+                            </h2>
+                            {room.packs.map((p) => (
+                              <p key={p.id}>
+                                {p.name} · версия {p.version}
+                              </p>
+                            ))}
+                            {packs
+                              .filter(
+                                (p) => !room.packs.some((s) => s.id === p.id),
+                              )
+                              .map((p) => (
+                                <div key={p.id} className="entry">
+                                  <span>{p.name}</span>
+                                  <button
+                                    onClick={() =>
+                                      send("attach", { setId: p.id })
+                                    }
+                                  >
+                                    Подключить набор
+                                  </button>
+                                </div>
+                              ))}
+                            {!packs.length && (
+                              <p>Создайте набор в разделе «Комнаты».</p>
+                            )}
+                          </section>
+                          <section>
+                            <h2>
+                              <Lock />
+                              Доступ
+                            </h2>
+                            <Privacy
+                              value={room.private}
+                              choose={(v) => {
+                                if (
+                                  v !== room.private &&
+                                  (v ||
+                                    confirm(
+                                      "Открыть комнату для всех игроков?",
+                                    ))
+                                )
+                                  void send("privacy", { private: v });
+                              }}
+                            />
+                            {room.revoked.map((u) => (
+                              <button
+                                key={u.userId}
+                                onClick={() =>
+                                  send("restore", { userId: u.userId })
+                                }
+                              >
+                                Разрешить вход · {u.login}
+                              </button>
+                            ))}
+                          </section>
+                        </>
+                      )}
+                      {!master && swapBox}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </fieldset>
+    </div>
+  );
+}

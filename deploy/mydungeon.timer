@@ -1,0 +1,10 @@
+[Unit]
+Description=Check MyDungeon release tags
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+Unit=mydungeon.service
+
+[Install]
+WantedBy=timers.target

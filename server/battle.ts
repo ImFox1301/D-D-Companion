@@ -1,0 +1,856 @@
+import { spellbook, spellStats } from "../src/magic.js";
+import { advantage } from "../src/battle.js";
+import { slotMax } from "../src/equipment.js";
+import { randomInt, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import {
+  type Monster,
+  type Battle,
+  type Fighter,
+  canAttack,
+  critical,
+  hit,
+} from "../src/battle.js";
+import { uuid, fullName, type Member } from "../src/rooms.js";
+import { heroAttacks, type Item, type Bag } from "../src/equipment.js";
+import { mod, signed } from "../src/rules.js";
+import { rolled } from "../src/dice.js";
+import { gates } from "./gates.js";
+import type { Query } from "./accounts.js";
+const monsters: Monster[] = JSON.parse(
+  readFileSync(new URL("../public/bestiary.json", import.meta.url), "utf8"),
+);
+const library = new Map(monsters.map((m) => [m.id, m]));
+type Undo = {
+  hp: number;
+  items: { item: string; event?: string }[];
+  slots: number;
+  antitoxin?: number;
+  wind?: boolean;
+};
+type Saved = Battle & { dynamicOpening?: boolean; undo: Record<string, Undo> };
+function check(
+  value: unknown,
+  msg = "Проверьте параметры боя",
+  status = 400,
+): asserts value {
+  if (!value) throw Object.assign(Error(msg), { statusCode: status });
+}
+export async function battleService(
+  q: Query,
+  log: (room: string, msg: string) => Promise<void>,
+) {
+  await q(
+    "CREATE TABLE IF NOT EXISTS battles(id uuid PRIMARY KEY,room uuid REFERENCES rooms(id),data jsonb NOT NULL,created timestamptz DEFAULT clock_timestamp())",
+  );
+  await q(
+    "CREATE UNIQUE INDEX IF NOT EXISTS live_battle ON battles(room) WHERE data->>'phase'='active'",
+  );
+  return async function battle(
+    room: string,
+    uid: string,
+    master: boolean,
+    members: Member[],
+    catalog: Item[],
+    cmd?: Record<string, any>,
+    use?: (user: string, args: Record<string, any>) => Promise<unknown>,
+    autoStart = false,
+  ) {
+    const book = new Map(library);
+    const [config] = await q("SELECT packs FROM rooms WHERE id=$1", [room]);
+    for (const pack of config.packs)
+      for (const m of pack.monsters ?? []) book.set(m.id, m);
+    const rows: Saved[] = (
+      await q(
+        "SELECT data FROM battles WHERE room=$1 AND (data->>'phase' IN ('active','draft') OR id IN (SELECT id FROM battles WHERE room=$1 AND data->>'phase' IN ('done','cancelled') AND jsonb_array_length(data->'fighters')>0 ORDER BY COALESCE((data->>'closedAt')::bigint,0) DESC,created DESC LIMIT 20)) ORDER BY (data->>'phase'='active') DESC,COALESCE((data->>'closedAt')::bigint,0) DESC,created DESC",
+        [room],
+      )
+    ).map((r) => r.data);
+    const member = (id: string) => members.find((m) => m.character.id === id);
+    for (const b of rows.filter((x) => x.phase === "active"))
+      for (const f of b.fighters) {
+        const m = member(f.id);
+        if (m) {
+          f.ac = m.character.ac;
+          f.hp = m.hp;
+          f.dead = !!m.dead;
+          f.attacks = heroAttacks(m.character, m.bag, catalog);
+          if (f.hp) {
+            f.stable = false;
+            f.failure = f.success = 0;
+          }
+        }
+      }
+    if (!cmd)
+      return rows
+        .filter(
+          (b) =>
+            master ||
+            (b.phase === "draft" ? b.announced : b.fighters.length > 0),
+        )
+        .map(({ undo, after, requires, either, outcome, ...b }) =>
+          master
+            ? { ...b, after, requires, either, outcome }
+            : b.phase === "draft"
+              ? {
+                  id: b.id,
+                  title: b.title,
+                  phase: b.phase,
+                  location: b.location,
+                  announced: true,
+                  requires,
+                  monsters: [],
+                  fighters: [],
+                  revision: b.revision,
+                  index: 0,
+                  last: "",
+                  round: 0,
+                  actions: [],
+                  bonus: false,
+                }
+              : { ...b, monsters: [] },
+        );
+    const { id } = cmd;
+    let op = cmd.op;
+    check(typeof id === "string" && uuid.test(id));
+    const owner = () => check(master, "Только мастер управляет боем", 403);
+    const gate = await gates(q, room, members, catalog);
+    const previous = rows.find((x) => x.id === id);
+    const editing = op === "edit" && previous?.phase === "active";
+    if (op === "save" || op === "edit") {
+      owner();
+      check(
+        typeof cmd.title === "string" &&
+          cmd.title.trim() &&
+          cmd.title.length <= 100 &&
+          Array.isArray(cmd.monsters) &&
+          cmd.monsters.length &&
+          cmd.monsters.length <= 50 &&
+          cmd.monsters.every((x: string) => book.has(x)),
+        "Выберите от 1 до 50 противников",
+      );
+      const exclude = cmd.exclude ?? [];
+      check(
+        Array.isArray(exclude) &&
+          exclude.every((v) => typeof v === "string" && uuid.test(v)),
+      );
+      if (op === "edit")
+        check(
+          previous &&
+            ["active", "draft"].includes(previous.phase) &&
+            previous.revision === cmd.revision,
+          "Бой изменился. Откройте редактор снова",
+          409,
+        );
+      check(
+        !cmd.auto || cmd.after,
+        "Для автозапуска выберите предшествующее событие",
+      );
+      const draft: Saved = {
+        auto: cmd.auto === true,
+        exclude,
+        id,
+        ...gate.clean(cmd, id),
+        opening: ["heroes", "monsters", "outcome"].includes(cmd.opening)
+          ? cmd.opening
+          : "none",
+        phase: "draft",
+        title: cmd.title.trim(),
+        monsters: cmd.monsters,
+        revision: 0,
+        round: 0,
+        index: 0,
+        actions: [],
+        bonus: false,
+        fighters: [],
+        last: "",
+        undo: {},
+      };
+      if (op === "edit" && previous) {
+        if (!editing) {
+          draft.revision = previous.revision + 1;
+          await q("UPDATE battles SET data=$1 WHERE id=$2 AND room=$3", [
+            JSON.stringify(draft),
+            id,
+            room,
+          ]);
+          return [];
+        }
+        check(
+          !previous.request && !previous.pending,
+          "Сначала завершите действие",
+          409,
+        );
+        previous.title = draft.title;
+        previous.location = draft.location;
+        previous.monsters = draft.monsters;
+        previous.exclude = exclude;
+        if (previous.opening !== draft.opening) delete previous.dynamicOpening;
+        previous.opening = draft.opening;
+      } else {
+        check(
+          (
+            await q(
+              "INSERT INTO battles(id,room,data) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id",
+              [id, room, JSON.stringify(draft)],
+            )
+          ).length,
+          "Бой уже записан",
+          409,
+        );
+        return [];
+      }
+    }
+    const b = rows.find((x) => x.id === id);
+    check(
+      b && b.revision === cmd.revision && ["active", "draft"].includes(b.phase),
+      "Состояние боя изменилось",
+      409,
+    );
+    if (op === "announce" || op === "withdraw") {
+      owner();
+      check(
+        b.phase === "draft" &&
+          b.requires &&
+          !!b.announced === (op === "withdraw"),
+        "Состояние события изменилось",
+        409,
+      );
+      if (op === "announce") {
+        check(
+          b.either || gate.ready({ after: b.after, outcome: b.outcome }),
+          "Сначала завершите предыдущее событие",
+          409,
+        );
+        b.announced = true;
+      } else delete b.announced;
+      b.revision++;
+      await q("UPDATE battles SET data=$1 WHERE room=$2 AND id=$3", [
+        JSON.stringify(b),
+        room,
+        id,
+      ]);
+      await log(
+        room,
+        (b.announced ? "Открыто событие · " : "Возвращено в планы · ") +
+          b.title,
+      );
+      return [];
+    }
+    const units = b.fighters;
+    const actor = units[b.index];
+    let target = units.find((t) => t.id === cmd!.target);
+    const controls = (f: Fighter) =>
+      f.monster ? master : f.user === uid && member(f.id)?.active;
+    const die = () => randomInt(1, 21);
+    function begin() {
+      const f = units[b!.index];
+      f.reaction = true;
+      b!.actions = ["*"];
+      b!.bonus =
+        f.hp > 0 && f.bonus && (!f.user || !member(f.id)?.bag.windUsed);
+      delete b!.request;
+      delete b!.pending;
+    }
+    function next() {
+      for (let n = 0; n < units.length; n++) {
+        b!.index = (b!.index + 1) % units.length;
+        if (!b!.index) b!.round++;
+        const f = units[b!.index];
+        if (!f.dead && !f.stable && (f.monster || member(f.id)?.active)) break;
+      }
+      begin();
+    }
+    function spent() {
+      if (!b!.actions.length && !b!.bonus) next();
+    }
+    function health(f: Fighter, delta: number, crit = false) {
+      const old = f.hp;
+      f.hp = Math.min(f.max, Math.max(0, old + delta));
+      if (f.user) b!.undo[f.id].hp += f.hp - old;
+      if (f.hp) {
+        f.success = f.failure = 0;
+        f.stable = false;
+        f.dead = false;
+      } else if (delta < 0) {
+        if (!old) {
+          f.stable = false;
+          f.failure += crit ? 2 : 1;
+        }
+        if (f.monster || -delta - old >= f.max || f.failure >= 3) f.dead = true;
+      }
+    }
+    let note = "";
+    if (op === "start" || editing) {
+      owner();
+      if (!editing) {
+        check(
+          b.phase === "draft" &&
+            !rows.some((x) => x.phase === "active") &&
+            (autoStart ||
+              !(
+                await q(
+                  "SELECT 1 FROM challenges WHERE room=$1 AND data->>'phase'='active' AND data->>'queued' IS DISTINCT FROM 'true'",
+                  [room],
+                )
+              ).length),
+          "Завершите текущее событие",
+          409,
+        );
+        check(gate.ready(b), "Условия запуска ещё не выполнены", 409);
+      }
+      const exclude = cmd.exclude ?? b.exclude ?? [];
+      check(Array.isArray(exclude));
+      const initial = units.slice();
+      const remaining = b.monsters.slice();
+      const keep = cmd.keep ?? initial.map((f) => f.id);
+      check(Array.isArray(keep));
+      if (editing) {
+        for (const f of initial) {
+          if (
+            f.monster &&
+            keep.includes(f.id) &&
+            remaining.includes(f.monster)
+          ) {
+            remaining.splice(remaining.indexOf(f.monster), 1);
+            continue;
+          }
+          if (f.user && !exclude.includes(f.id)) continue;
+          units.splice(units.indexOf(f), 1);
+        }
+      }
+      const base = {
+        dead: false,
+        stable: false,
+        success: 0,
+        failure: 0,
+        reaction: true,
+      };
+      for (const m of members) {
+        const h = m.character;
+        if (
+          !m.active ||
+          m.dead ||
+          !m.hp ||
+          exclude.includes(h.id) ||
+          units.some((f) => f.id === h.id)
+        )
+          continue;
+        const dex = mod(h.values[1]),
+          d = die();
+        b.undo[h.id] ??= {
+          hp: 0,
+          items: [],
+          slots: 0,
+          antitoxin: m.bag.antitoxinUntil,
+          wind: m.bag.windUsed,
+        };
+        units.push({
+          ...base,
+          id: h.id,
+          user: m.userId,
+          name: fullName(h),
+          hp: m.hp,
+          max: h.hp,
+          ac: h.ac,
+          initiative: d + dex,
+          dex,
+          die: d,
+          attacks: heroAttacks(h, m.bag, catalog),
+          sequence: [],
+          bonus: h.classId === "fighter",
+        });
+      }
+      check(
+        units.some((f) => f.user),
+        "Добавьте героя в бой",
+      );
+      const rolls = new Map<string, number>(),
+        count = new Map<string, number>();
+      for (const f of initial)
+        if (f.monster) {
+          rolls.set(f.monster, f.die);
+          count.set(
+            f.monster,
+            Math.max(
+              count.get(f.monster) ?? 0,
+              Number(f.name.split("№").at(-1)) || 0,
+            ),
+          );
+        }
+      for (const key of remaining) {
+        const m = book.get(key)!,
+          dex = mod(m.stats[1]),
+          d = rolls.get(key) ?? die(),
+          n = (count.get(key) ?? 0) + 1;
+        rolls.set(key, d);
+        count.set(key, n);
+        units.push({
+          ...base,
+          id: randomUUID(),
+          monster: key,
+          icon: m.icon,
+          name: m.name + " №" + n,
+          hp: m.hp,
+          max: m.hp,
+          ac: m.ac,
+          initiative: d + dex,
+          dex,
+          die: d,
+          attacks: m.attacks,
+          sequence: m.sequence,
+          bonus: m.bonus,
+        });
+      }
+      if (!editing)
+        units.sort((a, b) => b.initiative - a.initiative || b.dex - a.dex);
+      if (b.opening === "outcome") {
+        const result = gate.result(b.after);
+        check(
+          result === "success" || result === "failure",
+          "Для преимущества нужна завершённая проверка со сложностью",
+        );
+        b.dynamicOpening = true;
+        b.opening = result === "success" ? "heroes" : "monsters";
+      }
+      if (editing) {
+        const same = units.indexOf(actor);
+        b.index = same >= 0 ? same : Math.min(b.index, units.length - 1);
+        if (same < 0) begin();
+        note = "Изменён состав боя · " + b.title;
+      } else {
+        delete b.announced;
+        b.phase = "active";
+        b.round = 1;
+        begin();
+        note = "Начало боя · " + b.title;
+      }
+    } else if (op === "cancel" || op === "reset" || op === "delete") {
+      owner();
+      if (op !== "cancel") check(b.phase === "active", "Бой уже закрыт");
+      for (const [hero, u] of Object.entries(b.undo)) {
+        const [row] = await q(
+          "SELECT v.hp,v.bag,c.data FROM vitality v JOIN characters c ON c.id=v.hero WHERE room=$1 AND hero=$2 FOR UPDATE",
+          [room, hero],
+        );
+        const bag: Bag = row.bag;
+        bag.windUsed = u.wind;
+        bag.antitoxinUntil = u.antitoxin;
+        bag.slots = Math.max(
+          0,
+          Math.min(slotMax(row.data), bag.slots - u.slots),
+        );
+        for (const { item, event } of u.items.toReversed()) {
+          bag.items[item] = (bag.items[item] ?? 0) + 1;
+          if (event) {
+            bag.finds ??= {};
+            const lots = (bag.finds[item] ??= []);
+            const lot = lots.find((l) => l.event === event);
+            if (lot) lot.qty++;
+            else lots.push({ event, qty: 1 });
+          }
+        }
+        await q(
+          "UPDATE vitality SET hp=$1,dead=false,bag=$2 WHERE room=$3 AND hero=$4",
+          [
+            Math.min(row.data.hp, Math.max(0, row.hp - u.hp)),
+            JSON.stringify(bag),
+            room,
+            hero,
+          ],
+        );
+      }
+      if (op === "delete") {
+        await q("DELETE FROM battles WHERE room=$1 AND id=$2", [room, id]);
+        await log(room, "Удалён бой · " + b.title);
+        return [];
+      }
+      if (op === "reset") {
+        if (b.dynamicOpening) b.opening = "outcome";
+        delete b.dynamicOpening;
+        Object.assign(b, {
+          phase: "draft",
+          round: 0,
+          index: 0,
+          actions: [],
+          bonus: false,
+          fighters: [],
+          last: "",
+          undo: {},
+          revision: b.revision + 1,
+        });
+        delete b.request;
+        delete b.pending;
+        await q("UPDATE battles SET data=$1 WHERE room=$2 AND id=$3", [
+          JSON.stringify(b),
+          room,
+          id,
+        ]);
+        await log(room, "Бой возвращён в планы · " + b.title);
+        return [];
+      }
+      b.phase = "cancelled";
+      note = "Бой отменён · " + b.title;
+    } else {
+      check(b.phase === "active", "Бой не начат");
+      if (op === "finish") {
+        owner();
+        b.phase = "done";
+        note = "Бой завершён · " + b.title;
+      } else if (op === "adjust") {
+        owner();
+        check(
+          target &&
+            Number.isInteger(cmd.delta) &&
+            cmd.delta &&
+            Math.abs(cmd.delta) <= 999,
+        );
+        health(target, cmd.delta);
+        note = target.name + " · коррекция " + signed(cmd.delta) + " ОЗ";
+      } else if (op === "move") {
+        owner();
+        check(target && [1, -1].includes(cmd.direction) && !b.pending);
+        const from = units.indexOf(target),
+          to = from + cmd.direction;
+        check(units[to]);
+        units.splice(from, 1);
+        units.splice(to, 0, target);
+        b.index = units.indexOf(actor);
+        note = "Изменена очередь · " + target.name;
+      } else if (op === "reaction") {
+        check(
+          target &&
+            controls(target) &&
+            target.hp &&
+            target.reaction &&
+            !target.dead,
+          "Реакция недоступна",
+          403,
+        );
+        target.reaction = false;
+        note = target.name + " · реакция";
+      } else if (op === "request") {
+        check(
+          actor.user && controls(actor) && actor.hp && !b.pending && !b.request,
+          "Недоступно",
+          403,
+        );
+        const action = cmd.actionType;
+        check(["attack", "use", "bonus", "cast"].includes(action));
+        if (action === "cast") {
+          const m = member(actor.id)!;
+          const spell = spellbook(m.character, m.bag).spells.find(
+            (s) => s.id === cmd!.spell,
+          );
+          check(
+            spell &&
+              b.actions.includes("*") &&
+              (!spell.level || m.bag.slots > 0),
+            "Заклинание недоступно",
+          );
+          check(
+            target &&
+              !target.dead &&
+              (spell.kind === "manual" ||
+                !!target.user === (spell.kind === "heal")),
+            "Выберите подходящую цель",
+          );
+          check(["normal", "adv", "dis"].includes(cmd.mode));
+        }
+        if (action === "attack")
+          check(
+            target?.monster &&
+              !target.dead &&
+              Number.isInteger(cmd.attack) &&
+              actor.attacks[cmd.attack] &&
+              canAttack(b, actor.attacks[cmd.attack]) &&
+              ["normal", "adv", "dis"].includes(cmd.mode),
+          );
+        if (action === "use")
+          check(
+            target?.user &&
+              !target.dead &&
+              b.actions.includes("*") &&
+              catalog.some((i) => i.id === cmd!.item && i.usable) &&
+              member(actor.id)!.bag.items[cmd.item],
+          );
+        if (action === "bonus") check(b.bonus);
+        b.request = {
+          op: action,
+          spell: action === "cast" ? cmd.spell : undefined,
+          target: target?.id,
+          item: action === "use" ? cmd.item : undefined,
+          attack: action === "attack" ? cmd.attack : undefined,
+          mode:
+            action === "attack" || action === "cast"
+              ? advantage(b, actor)
+                ? "adv"
+                : cmd.mode
+              : undefined,
+        };
+        note = actor.name + " · ожидается бросок мастера";
+      } else if (op === "withdraw") {
+        check(
+          master || (controls(actor) && actor.hp && !b.pending),
+          "Не ваш ход",
+          403,
+        );
+        delete b.request;
+        note = "Действие отозвано";
+      } else if (op === "end") {
+        check(
+          master || (controls(actor) && actor.hp && !b.pending),
+          "Не ваш ход",
+          403,
+        );
+        next();
+        note = actor.name + " · конец хода";
+      } else {
+        if (op !== "manual") owner();
+        else
+          check(controls(actor) && !b.request && !b.pending, "Не ваш ход", 403);
+        if (actor.user && actor.hp && !b.pending && op !== "manual") {
+          check(
+            b.request && op === b.request.op,
+            "Сначала игрок выбирает действие",
+            409,
+          );
+          cmd = { ...cmd, ...b.request };
+          target = units.find((t) => t.id === cmd!.target);
+          delete b.request;
+        }
+        check(!actor.dead && !actor.stable, "Участник пропускает ход");
+        if (!actor.hp) {
+          owner();
+          check(
+            op === "death" &&
+              actor.user &&
+              Number.isInteger(cmd.roll) &&
+              cmd.roll >= 1 &&
+              cmd.roll <= 20,
+            "Введите к20 спасброска",
+          );
+          if (cmd.roll === 20) health(actor, 1);
+          else if (cmd.roll >= 10) actor.success++;
+          else actor.failure += cmd.roll === 1 ? 2 : 1;
+          actor.dead = actor.failure >= 3;
+          actor.stable = actor.success >= 3;
+          note = actor.name + " · спасбросок от смерти · " + cmd.roll;
+          if (!actor.hp) next();
+        } else if (b.pending) {
+          const p = b.pending,
+            t = units.find((x) => x.id === p.target)!;
+          check(op === "damage" && t && !t.dead, "Ожидается урон");
+          const total = /^\d+$/.test(p.formula)
+            ? Number(p.formula)
+            : rolled(p.formula, cmd.rolls);
+          check(total !== null, "Проверьте кости урона");
+          health(t, (p.heal ? 1 : -1) * Math.max(total, 0), p.critical);
+          note =
+            actor.name +
+            " → " +
+            t.name +
+            " · " +
+            Math.max(total, 0) +
+            (p.heal ? " лечения · " : " урона · ") +
+            p.name;
+          delete b.pending;
+          spent();
+        } else if (op === "cast") {
+          const m = member(actor.id);
+          check(
+            m && target && !target.dead && b.actions.includes("*"),
+            "Цель недоступна",
+          );
+          const spell = spellbook(m.character, m.bag).spells.find(
+            (s) => s.id === cmd!.spell,
+          );
+          check(
+            spell && (!spell.level || m.bag.slots > 0),
+            "Нет доступных ячеек",
+          );
+          const { bonus, dc, formula } = spellStats(spell, m.character);
+          let lands = true,
+            crit = false;
+          const d20 = (v: number) => Number.isInteger(v) && v >= 1 && v <= 20;
+          note = actor.name + " · " + spell.name + " → " + target.name;
+          if (spell.kind === "attack") {
+            check(
+              Array.isArray(cmd.rolls) &&
+                cmd.rolls.every(d20) &&
+                cmd.rolls.length === (cmd.mode === "normal" ? 1 : 2),
+              "Введите к20",
+            );
+            const r = hit(cmd.rolls, cmd.mode, bonus, target.ac);
+            lands = r.hit;
+            crit = r.critical;
+            note +=
+              " · " +
+              r.result +
+              signed(bonus) +
+              (lands
+                ? crit
+                  ? " · критическое попадание"
+                  : " · попадание"
+                : " · промах");
+            if (lands && spell.id === "shock") target.reaction = false;
+          } else if (spell.kind === "save") {
+            check(d20(cmd.roll), "Введите к20 спасброска");
+            const save =
+              cmd.roll + (book.get(target.monster!)?.dexSave ?? target.dex);
+            lands = save < dc;
+            note +=
+              " · Ловкость " +
+              save +
+              " против " +
+              dc +
+              (lands ? " · провал" : " · успех");
+          }
+          if (spell.level) {
+            m.bag.slots--;
+            b.undo[m.character.id].slots--;
+            await q("UPDATE vitality SET bag=$1 WHERE room=$2 AND hero=$3", [
+              JSON.stringify(m.bag),
+              room,
+              m.character.id,
+            ]);
+          }
+          b.actions = [];
+          if (lands && formula)
+            b.pending = {
+              name: spell.name,
+              target: target.id,
+              formula: crit ? critical(formula) : formula,
+              critical: crit,
+              heal: spell.kind === "heal",
+            };
+          else spent();
+        } else if (op === "attack") {
+          if (advantage(b, actor)) cmd.mode = "adv";
+          const a = actor.attacks[cmd.attack];
+          check(
+            Number.isInteger(cmd.attack) &&
+              a &&
+              canAttack(b, a) &&
+              target &&
+              !target.dead &&
+              !!actor.monster !== !!target.monster,
+            "Атака недоступна",
+          );
+          check(
+            ["normal", "adv", "dis"].includes(cmd.mode) &&
+              Array.isArray(cmd.rolls) &&
+              cmd.rolls.length === (cmd.mode === "normal" ? 1 : 2) &&
+              cmd.rolls.every(
+                (v: number) => Number.isInteger(v) && v >= 1 && v <= 20,
+              ),
+            "Проверьте к20",
+          );
+          if (b.actions.includes("*"))
+            b.actions = actor.sequence.includes(a.key)
+              ? [...actor.sequence]
+              : [a.key];
+          b.actions.splice(b.actions.indexOf(a.key), 1);
+          const r = hit(cmd.rolls, cmd.mode, a.bonus, target.ac);
+          note =
+            actor.name +
+            " → " +
+            target.name +
+            " · " +
+            a.name +
+            " · " +
+            r.result +
+            signed(a.bonus) +
+            " против КД " +
+            target.ac +
+            " · " +
+            (r.critical
+              ? "критическое попадание"
+              : r.hit
+                ? "попадание"
+                : "промах");
+          if (r.hit)
+            b.pending = {
+              target: target.id,
+              formula: r.critical ? critical(a.formula) : a.formula,
+              critical: r.critical,
+              name: a.name,
+            };
+          else spent();
+        } else if (op === "bonus") {
+          check(b.bonus, "Бонусное действие недоступно");
+          if (actor.user) {
+            check(
+              Number.isInteger(cmd.roll) && cmd.roll >= 1 && cmd.roll <= 10,
+              "Введите к10",
+            );
+            const m = member(actor.id)!;
+            health(actor, cmd.roll + m.character.level);
+            m.bag.windUsed = true;
+            await q("UPDATE vitality SET bag=$1 WHERE room=$2 AND hero=$3", [
+              JSON.stringify(m.bag),
+              room,
+              actor.id,
+            ]);
+          }
+          b.bonus = false;
+          note =
+            actor.name +
+            (actor.user ? " · Второе дыхание" : " · бонусное действие");
+          spent();
+        } else if (op === "use") {
+          check(
+            actor.user &&
+              target?.user &&
+              !target.dead &&
+              b.actions.includes("*") &&
+              use,
+            "Применение недоступно",
+          );
+          const m = member(actor.id)!,
+            recipient = member(target.id)!;
+          check(catalog.some((i) => i.id === cmd!.item && i.usable));
+          const event = m.bag.finds?.[cmd.item]?.at(-1)?.event;
+          const slots = recipient.bag.slots;
+          await use(actor.user, {
+            op: "use",
+            item: cmd.item,
+            userId: target.user,
+            roll: cmd.roll,
+            id: randomUUID(),
+          });
+          b.undo[actor.id].items.push({ item: cmd.item, event });
+          b.undo[target.id].slots += recipient.bag.slots - slots;
+          health(target, recipient.hp - target.hp);
+          b.actions = [];
+          note = actor.name + " · использован предмет";
+          spent();
+        } else if (op === "manual") {
+          check(b.actions.length);
+          b.actions = [];
+          note = actor.name + " · действие за столом";
+          spent();
+        } else check(false);
+      }
+      for (const f of units)
+        if (f.user)
+          await q(
+            "UPDATE vitality SET hp=$1,dead=$2 WHERE room=$3 AND hero=$4",
+            [f.hp, f.dead, room, f.id],
+          );
+    }
+    b.last = note;
+    b.revision++;
+    if (["done", "cancelled"].includes(b.phase)) {
+      b.undo = {};
+      b.closedAt = Date.now();
+    }
+    await q("UPDATE battles SET data=$1 WHERE room=$2 AND id=$3", [
+      JSON.stringify(b),
+      room,
+      id,
+    ]);
+    if (b.fighters.length) await log(room, note);
+    return [];
+  };
+}

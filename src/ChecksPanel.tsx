@@ -1,0 +1,1653 @@
+import { ItemSelect } from "./Catalog";
+import { amount, spends } from "./checks";
+import {
+  AutoSettings,
+  autoLabel,
+  Gates,
+  Missing,
+  Location,
+  unmet,
+} from "./Gates";
+import {
+  DraftBattle,
+  LiveBattle,
+  useBook,
+  PastBattle,
+  Builder,
+} from "./BattlePanel";
+import type { Battle } from "./battle";
+import { locationKey } from "./rooms";
+import {
+  MapPin,
+  ChevronDown,
+  ChevronUp,
+  ArrowUpDown,
+  GripVertical,
+  Swords,
+  Search,
+  Waypoints,
+  BookOpen,
+  Eye,
+} from "lucide-react";
+import { useState } from "react";
+import {
+  Dices,
+  Plus,
+  Trash2,
+  Play,
+  ScrollText,
+  Undo2,
+  Check,
+  Gift,
+} from "lucide-react";
+import { dice } from "./dice";
+import { DiceFields, sums } from "./DiceFields";
+import {
+  partyResult,
+  type Challenge,
+  type Spec,
+  type Tier,
+  earned,
+  winner,
+} from "./checks";
+import { fullName, type Room } from "./rooms";
+import { stats, signed } from "./rules";
+import { Icon } from "./ItemArt";
+import "./checks.css";
+import "./events.css";
+type Props = {
+  room: Room;
+  uid: string;
+  send: (
+    action: string,
+    params: Record<string, unknown>,
+    after?: () => void,
+  ) => Promise<void>;
+};
+const defaults: Spec = {
+  title: "",
+  description: "",
+  formula: "1к20",
+  stat: 4,
+  dc: null,
+  private: false,
+  targets: [],
+  mode: "check",
+  tiers: [],
+};
+const modes = {
+  story: "Сюжетный выбор",
+  check: "Проверка",
+  group: "Поиск · общая добыча",
+  individual: "Поиск · каждому",
+};
+function Editor({
+  room,
+  send,
+  draft,
+  place,
+  close,
+}: Props & { draft?: Challenge; place?: string; close: () => void }) {
+  const [id] = useState(() => draft?.id ?? crypto.randomUUID());
+  const [legacyGroup, setLegacyGroup] = useState(
+    draft?.tool && draft.requires !== draft.tool ? draft.requires : undefined,
+  );
+  const [s, update] = useState<Spec>(
+    draft
+      ? {
+          ...draft,
+          ...(!draft.consumable &&
+          (draft.success?.consume || draft.failure?.consume)
+            ? {
+                success: draft.success ?? {
+                  text: "",
+                  hp: 0,
+                  consume: false,
+                  items: [],
+                },
+                failure: draft.failure ?? {
+                  text: "",
+                  hp: 0,
+                  consume: false,
+                  items: [],
+                },
+              }
+            : {}),
+          requires: draft.tool || draft.requires,
+          tool: undefined,
+          consumable:
+            draft.consumable ??
+            !!(draft.success?.consume || draft.failure?.consume),
+          mode: draft.mode === "individual" ? "group" : draft.mode,
+        }
+      : { ...defaults, location: place },
+  );
+  const [battle, chooseBattle] = useState(false);
+  const [dirty, mark] = useState(!draft);
+  function patch(v: Partial<Spec>) {
+    mark(true);
+    update({ ...s, ...v });
+  }
+  const tier = (index: number, v: Partial<Tier>) =>
+    patch({ tiers: s.tiers.map((t, i) => (i === index ? { ...t, ...v } : t)) });
+  if (battle)
+    return (
+      <Builder
+        room={room}
+        send={send}
+        close={close}
+        initial={s}
+        switchMode={(mode) => {
+          patch({ mode });
+          chooseBattle(false);
+        }}
+      />
+    );
+  return (
+    <section>
+      <h2>
+        <Dices />
+        {draft ? "Черновик" : "Новое событие"}
+      </h2>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send(
+            "check",
+            {
+              op: "save",
+              id,
+              spec:
+                legacyGroup && s.requires
+                  ? { ...s, requires: legacyGroup, tool: s.requires }
+                  : s,
+            },
+            close,
+          );
+        }}
+      >
+        <label>
+          Тип события
+          <select
+            name="mode"
+            value={s.mode}
+            onChange={(e) =>
+              e.target.value === "battle"
+                ? chooseBattle(true)
+                : patch({ mode: e.target.value as Spec["mode"] })
+            }
+          >
+            {!draft && <option value="battle">Бой</option>}
+            {Object.entries(modes)
+              .filter(([v]) => v !== "individual")
+              .map(([v, n]) => (
+                <option key={v} value={v}>
+                  {v === "group" ? "Поиск" : n}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label>
+          Название
+          <input
+            name="title"
+            value={s.title}
+            onChange={(e) => patch({ title: e.target.value })}
+            required
+            maxLength={100}
+            placeholder="Обыск лаборатории"
+          />
+        </label>
+        <Location
+          value={s.location}
+          change={(location) => patch({ location })}
+        />
+
+        <label>
+          Описание и последствия
+          <textarea
+            rows={2}
+            maxLength={1000}
+            value={s.description}
+            onChange={(e) => patch({ description: e.target.value })}
+          />
+        </label>
+        <Gates
+          auto={s.auto}
+          room={room}
+          id={id}
+          value={s}
+          change={(v) => {
+            if (v.requires !== undefined)
+              patch({
+                ...v,
+                tool: undefined,
+                consumable: false,
+                quantity: 1,
+                success: s.success && { ...s.success, consume: undefined },
+                failure: s.failure && { ...s.failure, consume: undefined },
+              });
+            else patch(v);
+          }}
+        >
+          {s.mode !== "story" && s.requires && (
+            <>
+              <label className="pack-check">
+                <input
+                  type="checkbox"
+                  checked={!!s.consumable}
+                  onChange={(e) =>
+                    patch({
+                      consumable: e.target.checked,
+                      either: false,
+                      quantity: s.quantity ?? 1,
+                      success: s.success && {
+                        ...s.success,
+                        consume: undefined,
+                      },
+                      failure: s.failure && {
+                        ...s.failure,
+                        consume: undefined,
+                      },
+                    })
+                  }
+                />
+                Расходуемый
+              </label>
+              {s.consumable && (
+                <label>
+                  Количество
+                  <input
+                    name="requiredQty"
+                    type="number"
+                    min={1}
+                    max={999}
+                    required
+                    value={s.quantity === 0 ? "" : (s.quantity ?? 1)}
+                    onChange={(e) =>
+                      patch({ quantity: Number(e.target.value) })
+                    }
+                  />
+                </label>
+              )}
+              <p>
+                {s.consumable
+                  ? "Каждому участнику нужно указанное количество. По умолчанию оно списывается при любом исходе."
+                  : "Для попытки нужна одна вещь в рюкзаке героя. Она останется у него."}
+              </p>
+            </>
+          )}
+          {legacyGroup && (
+            <ItemSelect
+              optional
+              label="Дополнительное условие группы"
+              catalog={room.catalog}
+              value={legacyGroup}
+              onChange={(id) => {
+                setLegacyGroup(id);
+                mark(true);
+              }}
+            />
+          )}
+        </Gates>
+        <AutoSettings
+          room={room}
+          value={s}
+          enabled={!!s.auto}
+          toggle={(auto) => patch({ auto })}
+          change={patch}
+        />
+        {s.mode === "story" ? (
+          <label>
+            Варианты решения · по одному в строке
+            <textarea
+              rows={4}
+              required
+              placeholder={"Остаться в лесу\nИдти в город"}
+              value={s.options?.join("\n") ?? ""}
+              onChange={(e) => patch({ options: e.target.value.split("\n") })}
+            />
+          </label>
+        ) : (
+          <>
+            <div className="pair">
+              <label>
+                Характеристика
+                <select
+                  name="stat"
+                  value={s.stat}
+                  onChange={(e) => patch({ stat: Number(e.target.value) })}
+                >
+                  {stats.map((name, i) => (
+                    <option key={name} value={i}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Сложность
+                <input
+                  type="number"
+                  min={-999}
+                  max={999}
+                  name="dc"
+                  placeholder="Необязательно"
+                  value={s.dc ?? ""}
+                  onChange={(e) =>
+                    patch({
+                      dc: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                />
+              </label>
+            </div>
+            <label>
+              Формула броска
+              <input
+                name="formula"
+                value={s.formula}
+                onChange={(e) => patch({ formula: e.target.value })}
+              />
+            </label>
+            <p>
+              {dice(s.formula)
+                ? "К результату добавится модификатор героя."
+                : "Пример формулы — 2к6+1к4+4"}
+            </p>
+            <div className="row">
+              {[false, true].map((v) => (
+                <button
+                  type="button"
+                  key={String(v)}
+                  aria-pressed={s.private === v}
+                  onClick={() => patch({ private: v })}
+                >
+                  {v ? "Частная" : "Общая"}
+                </button>
+              ))}
+            </div>
+            {s.private ? (
+              <p>
+                {s.requires
+                  ? "Героя можно назначить после запуска, когда у него появится нужный предмет."
+                  : "Перед запуском выберите одного героя по решению за столом."}
+                Остальные увидят проверку.
+              </p>
+            ) : s.mode === "group" ? (
+              <p>
+                Вся добыча достанется герою с лучшим итогом. При равенстве
+                выигрывает первый записанный бросок.
+              </p>
+            ) : (
+              <p>
+                Все активные герои на момент запуска. Для сюжетных условий
+                достаточно успеха половины участников.
+              </p>
+            )}
+
+            {s.mode !== "check" && (
+              <>
+                <h3>Находки</h3>
+                <p>
+                  Пороги складываются.{" "}
+                  {s.mode === "group"
+                    ? "Лучший результат открывает один набор на группу."
+                    : "Каждый получает находки за свой результат."}
+                </p>
+                {s.tiers.map((t, i) => (
+                  <div key={i}>
+                    <div className="tier">
+                      <label>
+                        Порог
+                        <input
+                          type="number"
+                          name="threshold"
+                          required
+                          min={-999}
+                          max={999}
+                          value={t.threshold}
+                          onChange={(e) =>
+                            tier(i, { threshold: Number(e.target.value) })
+                          }
+                        />
+                      </label>
+                      <ItemSelect
+                        catalog={room.catalog}
+                        name="reward"
+                        value={t.item}
+                        onChange={(item) => tier(i, { item })}
+                      />
+                      <label>
+                        Кол-во
+                        <input
+                          type="number"
+                          min={1}
+                          max={999}
+                          required
+                          value={t.qty}
+                          onChange={(e) =>
+                            tier(i, { qty: Number(e.target.value) })
+                          }
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        aria-label="Убрать находку"
+                        onClick={() =>
+                          patch({ tiers: s.tiers.filter((_, k) => i !== k) })
+                        }
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
+                    <Gates
+                      label="Условия выдачи"
+                      room={room}
+                      id={id}
+                      value={t}
+                      change={(v) => tier(i, v)}
+                    />
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    patch({
+                      tiers: [
+                        ...s.tiers,
+                        {
+                          threshold: (s.tiers.at(-1)?.threshold ?? 5) + 5,
+                          item: "rope",
+                          qty: 1,
+                        },
+                      ],
+                    })
+                  }
+                >
+                  <Plus />
+                  Добавить находку
+                </button>
+              </>
+            )}
+            {(["success", "failure"] as const).map((key) => {
+              const branch = s[key] ?? { text: "", hp: 0, items: [] };
+              const update = (v: Partial<typeof branch>) =>
+                patch({ [key]: { ...branch, ...v } });
+              return (
+                <details key={key} className="gates">
+                  <summary>
+                    {key === "success" ? "При успехе" : "При провале"}
+                  </summary>
+                  <p>
+                    Укажите сложность проверки. Текст и изменение ОЗ применяются
+                    к каждому герою с этим исходом. При поиске предметы получает
+                    только победитель.
+                  </p>
+                  <label className="pack-check">
+                    <input
+                      type="checkbox"
+                      checked={branch.ends !== false}
+                      onChange={(e) => update({ ends: e.target.checked })}
+                    />
+                    Завершает событие
+                  </label>
+                  {s.requires && s.consumable && s.dc !== null && (
+                    <label className="pack-check">
+                      <input
+                        type="checkbox"
+                        checked={branch.consume !== false}
+                        onChange={(e) => update({ consume: e.target.checked })}
+                      />
+                      Потратить предмет ·{" "}
+                      {room.catalog.find((i) => i.id === s.requires)?.name} ×{" "}
+                      {amount(s)}
+                    </label>
+                  )}
+                  {branch.ends === false && (
+                    <p>
+                      После подтверждения применятся последствия и откроется
+                      следующая попытка.
+                    </p>
+                  )}
+                  <label>
+                    Текст после попытки
+                    <textarea
+                      maxLength={2000}
+                      value={branch.text}
+                      onChange={(e) => update({ text: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Изменение ОЗ · минус для урона
+                    <input
+                      type="number"
+                      min={-999}
+                      max={999}
+                      defaultValue={branch.hp}
+                      onChange={(e) => update({ hp: Number(e.target.value) })}
+                    />
+                  </label>
+                  {branch.items.map((t, i) => {
+                    const set = (v: Partial<Tier>) =>
+                      update({
+                        items: branch.items.map((x, j) =>
+                          i === j ? { ...x, ...v } : x,
+                        ),
+                      });
+                    return (
+                      <div key={i}>
+                        <ItemSelect
+                          catalog={room.catalog}
+                          value={t.item}
+                          onChange={(item) => set({ item })}
+                        />
+                        <label>
+                          Количество
+                          <input
+                            type="number"
+                            min={1}
+                            max={999}
+                            value={t.qty}
+                            onChange={(e) =>
+                              set({ qty: Number(e.target.value) })
+                            }
+                          />
+                        </label>
+                        <Gates
+                          label="Условия выдачи"
+                          room={room}
+                          id={id}
+                          value={t}
+                          change={set}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            update({
+                              items: branch.items.filter((_, k) => k !== i),
+                            })
+                          }
+                        >
+                          Убрать предмет
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      update({
+                        items: [
+                          ...branch.items,
+                          { item: "rope", qty: 1, threshold: 0 },
+                        ],
+                      })
+                    }
+                  >
+                    Добавить предмет
+                  </button>
+                </details>
+              );
+            })}
+          </>
+        )}
+        <div className="row foot">
+          <button
+            className="primary"
+            disabled={
+              (s.mode !== "story" && !dice(s.formula)) ||
+              !!(s.auto && !s.after) ||
+              !dirty
+            }
+          >
+            Сохранить черновик
+          </button>
+          <button type="button" onClick={close}>
+            Закрыть
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+function ready(room: Room, c: Challenge, id: string) {
+  const member = room.members.find((m) => m.character.id === id);
+  const previous = [...room.challenges, ...room.battles].find(
+    (e) => e.id === c.after,
+  );
+  const bypass =
+    c.phase === "draft" &&
+    c.either &&
+    previous?.phase === "done" &&
+    (!c.outcome || ("result" in previous && previous.result === c.outcome));
+  const required =
+    c.tool ??
+    (c.phase === "draft" && c.mode !== "story" ? c.requires : undefined);
+  return (
+    member?.active &&
+    !member.dead &&
+    (bypass || !required || member.bag.items[required] >= amount(c))
+  );
+}
+function Result({ room, c, uid, send }: Props & { c: Challenge }) {
+  const master = room.role === "master",
+    live = c.phase === "active";
+
+  const [confirm, ask] = useState(false);
+  const [keep, toggle] = useState(false);
+  const active = c.participants.filter((p) => ready(room, c, p.id));
+  const tool = room.catalog.find((i) => i.id === c.tool);
+  const pending = c.participants.some((p) => p.total !== undefined);
+  const retry = c.success?.ends === false || c.failure?.ends === false;
+  const [next, setNext] = useState("");
+  const act = (op: string, data = {}) =>
+    send("check", { op, id: c.id, revision: c.revision ?? 0, ...data });
+  const attempts = c.attempts ?? [];
+  const scores = (live ? active : c.participants).filter(
+    (p) => p.total !== undefined,
+  );
+  const outcome = partyResult(c, scores);
+  const repeats = outcome && c[outcome]?.ends === false;
+  const best = Math.max(...scores.map((p) => p.total!));
+  const loot = earned(c.tiers, best);
+  const self = c.participants.find((p) => p.userId === uid);
+  const personal = live && !master && self;
+  const others = c.participants.filter((p) => p !== self);
+  const unassigned = live && c.private && !c.participants.length;
+  const candidates = room.members.filter(
+    (m) => m.character.id !== c.targets[0] && ready(room, c, m.character.id),
+  );
+  const waiting = live && !c.participants.length;
+  return (
+    <section className="challenge" id={"event-" + c.id}>
+      {!live && (
+        <>
+          <small>
+            {c.location || "Вне локации"} ·{" "}
+            {c.phase === "done" ? "Завершено" : "Отменено"} · {modes[c.mode]}
+          </small>
+          <h2>{c.title}</h2>
+        </>
+      )}
+      {live && c.mode !== "story" && (
+        <div className="rollInfo">
+          <span>
+            {stats[c.stat]} · {c.formula}
+            {personal && " " + signed(personal.modifier)}
+          </span>
+          {master && c.dc !== null && <span>Сложность {c.dc}</span>}
+          {master && !waiting && (
+            <span>
+              Броски {scores.length} / {active.length}
+            </span>
+          )}
+          {!master && !self && (
+            <span>
+              <Eye /> Наблюдение
+            </span>
+          )}
+        </div>
+      )}
+      {c.description && <p className="story">{c.description}</p>}
+      {tool && (
+        <p>
+          Нужен предмет · {tool.name} × {amount(c)}
+        </p>
+      )}
+      {waiting && (
+        <p role="status" className="eventReason">
+          {!candidates.length
+            ? tool
+              ? "Ждём, пока у героя появится нужный предмет."
+              : "Ожидаем активного героя."
+            : master
+              ? "Выберите исполнителя проверки."
+              : "Мастер выбирает исполнителя."}
+        </p>
+      )}
+      {attempts.length > 0 && (
+        <details key={attempts.length} open={live} className="gates">
+          <summary>
+            Попытки · {attempts.length} ·{" "}
+            {attempts.at(-1)?.result === "success" ? "Успех" : "Провал"}
+          </summary>
+          {attempts.map((a, i) => (
+            <div key={a.token}>
+              <b>Попытка {i + 1}</b>
+              {a.participants
+                .filter((p) => p.total !== undefined)
+                .map((p) => (
+                  <div key={p.id}>
+                    <p>
+                      {p.name} · {p.total} · {p.passed ? "Успех" : "Провал"}{" "}
+                      {p.delta ? signed(p.delta) + " ОЗ" : ""}
+                    </p>
+                    {p.story && <p>{p.story}</p>}
+                    {p.spent && (
+                      <p>
+                        Потрачено · {tool?.name} × {p.spent.qty ?? 1}
+                      </p>
+                    )}
+                    {a.awards
+                      .filter((x) => x.heroId === p.id)
+                      .map((x) => (
+                        <p key={x.item}>
+                          {room.catalog.find((i) => i.id === x.item)?.name} ×{" "}
+                          {x.qty}
+                        </p>
+                      ))}
+                  </div>
+                ))}
+            </div>
+          ))}
+        </details>
+      )}
+      {live && master && c.private && candidates.length > 0 && (
+        <details
+          className="partySelect"
+          open={unassigned || undefined}
+          key={c.targets[0] ?? "waiting"}
+        >
+          <summary>{unassigned ? "Назначить героя" : "Сменить героя"}</summary>
+          <div className="row">
+            <select
+              aria-label={
+                unassigned ? "Кто проходит проверку?" : "Новый исполнитель"
+              }
+              value={next}
+              onChange={(e) => setNext(e.target.value)}
+            >
+              <option value="">
+                {unassigned ? "Выберите героя" : "Выберите другого героя"}
+              </option>
+              {candidates.map((m) => (
+                <option key={m.userId} value={m.character.id}>
+                  {fullName(m.character)}
+                </option>
+              ))}
+            </select>
+            <button
+              disabled={!next || next === c.targets[0] || !ready(room, c, next)}
+              onClick={() => act("assign", { heroId: next, discard: pending })}
+            >
+              {" "}
+              {unassigned
+                ? "Назначить исполнителя"
+                : pending
+                  ? "Сбросить бросок и сменить исполнителя"
+                  : "Сменить исполнителя"}
+            </button>
+          </div>
+        </details>
+      )}
+      {c.mode === "story" ? (
+        <>
+          {live
+            ? !waiting && (
+                <>
+                  <p>Обсудите решение за столом. Мастер зафиксирует выбор.</p>
+                  {master ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        send("check", {
+                          op: "finish",
+                          id: c.id,
+                          choice: new FormData(e.currentTarget).get("choice"),
+                        });
+                      }}
+                    >
+                      <select
+                        aria-label="Решение партии"
+                        required
+                        name="choice"
+                      >
+                        <option value="">Выберите решение</option>
+                        {c.options?.map((o) => (
+                          <option key={o}>{o}</option>
+                        ))}
+                      </select>
+                      <button className="primary">Записать решение</button>
+                    </form>
+                  ) : (
+                    <ol className="choices">
+                      {c.options?.map((o) => (
+                        <li key={o}>{o}</li>
+                      ))}
+                    </ol>
+                  )}
+                </>
+              )
+            : c.phase === "done" && <b>Решение партии · {c.result}</b>}
+        </>
+      ) : (
+        <>
+          {!live && (
+            <p>
+              {stats[c.stat]} · {c.formula}
+              {c.dc !== null && " · Сложность " + c.dc}
+            </p>
+          )}
+          {(personal ? [personal] : c.participants).map((p) => (
+            <div key={p.id + attempts.length} className="participant">
+              <b>
+                {personal
+                  ? "Ваш герой · " + p.name
+                  : p.name + " · " + signed(p.modifier)}
+              </b>
+              {p.total !== undefined ? (
+                <div className="result">
+                  {p.rolls?.join(" + ")} {signed(dice(c.formula)!.bonus)}{" "}
+                  {signed(p.modifier)} = <b>{p.total}</b>{" "}
+                  {p.passed === true
+                    ? "· Успех"
+                    : p.passed === false
+                      ? "· Провал"
+                      : ""}
+                </div>
+              ) : (
+                live &&
+                (!active.includes(p) ? (
+                  <p>
+                    {tool &&
+                    room.members.some(
+                      (m) => m.active && !m.dead && m.character.id === p.id,
+                    )
+                      ? "Не хватает предметов · " +
+                        tool.name +
+                        " × " +
+                        amount(c)
+                      : "Неактивен"}
+                  </p>
+                ) : master ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void send("check", {
+                        op: "roll",
+                        revision: c.revision ?? 0,
+                        id: c.id,
+                        heroId: p.id,
+                        rolls: sums(e.currentTarget),
+                      });
+                    }}
+                  >
+                    <DiceFields formula={c.formula} modifier={p.modifier} />
+                    <button className="primary">
+                      <Check />
+                      Записать бросок
+                    </button>
+                  </form>
+                ) : (
+                  <p>
+                    {personal
+                      ? "Бросьте " +
+                        c.formula +
+                        " за столом. Мастер запишет результат."
+                      : "Ожидаем бросок героя"}
+                  </p>
+                ))
+              )}
+              {c.phase === "done" && (
+                <>
+                  {p.spent && (
+                    <p>
+                      Потрачено · {tool?.name} × {p.spent.qty ?? 1}
+                    </p>
+                  )}
+                  {p.story && <p className="story">{p.story}</p>}
+                  {!!p.delta && <strong>{signed(p.delta)} ОЗ</strong>}
+                </>
+              )}
+            </div>
+          ))}
+          {personal && others.length > 0 && (
+            <details className="partySelect">
+              <summary>Остальные участники · {others.length}</summary>
+              {others.map((p) => (
+                <p key={p.id}>
+                  {p.name} ·{" "}
+                  {p.total ??
+                    (active.includes(p) ? "Ожидаем бросок" : "Не участвует")}
+                </p>
+              ))}
+            </details>
+          )}
+          {master && live && (
+            <>
+              {c.mode !== "check" && (
+                <>
+                  <details className="partySelect">
+                    <summary>Пороги поиска · {c.tiers.length}</summary>
+                    {c.tiers.map((t, i) => (
+                      <p key={i}>
+                        {t.threshold}+ ·{" "}
+                        {room.catalog.find((v) => v.id === t.item)?.name} ×{" "}
+                        {t.qty}
+                      </p>
+                    ))}
+                  </details>
+                </>
+              )}
+              {c.mode === "group" && loot.length > 0 && (
+                <p>
+                  Общая добыча · {winner(scores).name} · {best}
+                </p>
+              )}
+              {pending && tool && scores.some((p) => spends(c, p.passed)) && (
+                <p>
+                  Будет списано · {tool.name} × {amount(c)} у каждого героя с
+                  этим исходом.
+                </p>
+              )}
+              {pending && (
+                <button
+                  className="primary"
+                  disabled={
+                    scores.length !==
+                      c.participants.filter(
+                        (p) =>
+                          p.total !== undefined &&
+                          room.members.some(
+                            (m) =>
+                              m.active && !m.dead && m.character.id === p.id,
+                          ),
+                      ).length ||
+                    !scores.length ||
+                    active.some((p) => p.total === undefined)
+                  }
+                  onClick={() => act("finish")}
+                >
+                  {repeats
+                    ? "Подтвердить попытку"
+                    : c.mode === "check"
+                      ? "Завершить проверку"
+                      : "Завершить и выдать находки"}
+                </button>
+              )}
+              {retry && !pending && !c.queued && (
+                <button onClick={() => act("close")}>Завершить вручную</button>
+              )}
+            </>
+          )}
+          {c.phase === "done" &&
+            (c.mode !== "check" || c.awards.length > 0) && (
+              <>
+                <h3>
+                  <Gift /> Находки
+                </h3>
+                {!c.awards.length && <p>Ничего не найдено</p>}
+                {c.awards.map((a) => {
+                  const i = room.catalog.find((v) => v.id === a.item)!;
+                  return (
+                    <div className="row" key={a.heroId + a.item}>
+                      <Icon item={i} />
+                      {
+                        c.participants.find((p) => p.id === a.heroId)?.name
+                      } · {i.name} × {a.qty}
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          {c.phase === "done" && c.result && (
+            <p>Итог партии · {c.result === "success" ? "Успех" : "Провал"}</p>
+          )}
+        </>
+      )}
+      {master &&
+        c.phase !== "cancelled" &&
+        (!confirm ? (
+          <button onClick={() => ask(true)}>
+            <Undo2 />
+            Отменить событие
+          </button>
+        ) : (
+          <>
+            {(c.awards.length > 0 || attempts.some((a) => a.awards.length)) && (
+              <label className="pack-check">
+                <input
+                  type="checkbox"
+                  checked={keep}
+                  onChange={(e) => toggle(e.target.checked)}
+                />
+                При конфликте оставить уже использованные или переданные вещи
+              </label>
+            )}
+            <div className="row">
+              {live ? (
+                <>
+                  <p>Броски и последствия всех попыток будут отменены.</p>
+                  <button onClick={() => act("reset", { keepSpent: keep })}>
+                    Вернуть в планы
+                  </button>
+                  <button
+                    className="danger"
+                    onClick={() => act("delete", { keepSpent: keep })}
+                  >
+                    Удалить навсегда
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="danger"
+                  onClick={() => act("cancel", { keepSpent: keep })}
+                >
+                  Подтвердить отмену
+                </button>
+              )}
+              <button onClick={() => ask(false)}>Назад</button>
+            </div>
+          </>
+        ))}
+    </section>
+  );
+}
+function Prepared({
+  c,
+  room,
+  send,
+  edit,
+  busy,
+}: Props & { c: Challenge; edit: () => void; busy: boolean }) {
+  const [to, set] = useState("");
+  const later = !!(c.requires || c.tool || (c.auto && c.private));
+  const selected = ready(room, c, to) ? to : "";
+  return (
+    <div className="planBody">
+      {c.mode === "story" ? (
+        <p>{c.options?.join(" / ")}</p>
+      ) : (
+        <>
+          <p>
+            {stats[c.stat]} · {c.formula}
+            {c.dc !== null && " · Сложность " + c.dc}
+          </p>
+        </>
+      )}
+      {c.description && <p className="planDescription">{c.description}</p>}
+      <Missing room={room} value={startGate(c)} />
+      {c.tool && (
+        <p>
+          Предмет у активного героя ·{" "}
+          {room.catalog.find((i) => i.id === c.tool)?.name} × {amount(c)}
+        </p>
+      )}
+      {later && (
+        <p>
+          Можно открыть заранее.{" "}
+          {c.private
+            ? "Героя можно выбрать после запуска."
+            : "Предмет понадобится для выполнения события."}
+        </p>
+      )}
+      {c.private && (
+        <label>
+          Кто проходит проверку?
+          <select value={selected} onChange={(e) => set(e.target.value)}>
+            <option value="">
+              {later ? "Выбрать позже" : "Выберите героя"}
+            </option>
+            {room.members
+              .filter((m) => m.active && !m.dead)
+              .map((m) => (
+                <option
+                  key={m.userId}
+                  disabled={!ready(room, c, m.character.id)}
+                  value={m.character.id}
+                >
+                  {fullName(m.character)}
+                  {!ready(room, c, m.character.id)
+                    ? " · не хватает предметов"
+                    : ""}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+      <div className="row">
+        <button
+          className="primary"
+          disabled={
+            busy ||
+            (!later &&
+              !room.members.some(
+                (m) =>
+                  (!c.private || m.character.id === to) &&
+                  ready(room, c, m.character.id),
+              ))
+          }
+          onClick={() =>
+            send("check", { op: "start", id: c.id, heroId: selected })
+          }
+        >
+          <Play />
+          {c.mode === "story" ? "Начать выбор" : "Начать проверку"}
+        </button>
+        <button onClick={edit}>Изменить</button>
+        <button onClick={() => send("check", { op: "cancel", id: c.id })}>
+          Отменить
+        </button>
+      </div>
+    </div>
+  );
+}
+function startGate(c: Challenge) {
+  if (c.tool && c.requires && c.tool !== c.requires) return c;
+  return c.either && c.requires ? {} : { after: c.after, outcome: c.outcome };
+}
+type Scene = Challenge | Battle;
+function isOpen(e: Scene) {
+  return e.phase === "active" || ("fighters" in e && !!e.announced);
+}
+function sceneType(e: Scene) {
+  if ("fighters" in e) return ["Бой", Swords, "fight"] as const;
+  if (e.mode === "story") return ["Выбор", Waypoints, "choice"] as const;
+  return [
+    e.mode === "check" ? "Проверка" : "Поиск",
+    e.mode === "check" ? Dices : Search,
+    e.mode === "check" ? "test" : "find",
+  ] as const;
+}
+function placesOf(events: Scene[]) {
+  const map = new Map<
+    string,
+    { key: string; title: string; events: Scene[] }
+  >();
+  for (const e of events) {
+    const key = locationKey(e.location);
+    if (!map.has(key))
+      map.set(key, {
+        key,
+        title: e.location?.trim().replace(/\s+/g, " ") || "Вне локации",
+        events: [],
+      });
+    map.get(key)!.events.push(e);
+  }
+  return [...map.values()].sort(
+    (a, b) =>
+      Number(!a.key) - Number(!b.key) ||
+      a.title.localeCompare(b.title, "ru", { numeric: true }),
+  );
+}
+function SceneTitle({ event: e }: { event: Scene }) {
+  const [title, Symbol, type] = sceneType(e);
+  return (
+    <div className={"sceneTitle " + type}>
+      <span className="sceneIcon">
+        <Symbol />
+      </span>
+      <div>
+        <small>
+          {title}
+          {"private" in e &&
+            e.mode !== "story" &&
+            (e.private ? " · Частная" : " · Общая")}
+        </small>
+        <h3>{e.title}</h3>
+      </div>
+    </div>
+  );
+}
+function Sequence({ events, send }: { events: Scene[]; send: Props["send"] }) {
+  const [over, setOver] = useState("");
+  const move = (from: string, to: string) => {
+    setOver("");
+    if (from !== to && events.some((e) => e.id === from))
+      void send("orderEvents", { from, to, previous: events.map((e) => e.id) });
+  };
+  return (
+    <div className="sequence">
+      <p>
+        Перетащите за ручку или используйте стрелки. Условия запуска не
+        изменятся.
+      </p>
+      {events.map((e, i) => (
+        <div
+          key={e.id}
+          className={"sequenceRow" + (e.id === over ? " over" : "")}
+          onDragOver={(ev) => {
+            ev.preventDefault();
+            setOver(e.id);
+          }}
+          onDrop={(ev) => {
+            ev.preventDefault();
+            move(ev.dataTransfer.getData("text/plain"), e.id);
+          }}
+        >
+          <span
+            className="handle"
+            draggable
+            onDragStart={(ev) => {
+              ev.dataTransfer.setData("text/plain", e.id);
+              ev.dataTransfer.effectAllowed = "move";
+            }}
+            onDragEnd={() => setOver("")}
+          >
+            <GripVertical />
+            {i + 1}
+          </span>
+          <SceneTitle event={e} />
+          <button
+            disabled={!i}
+            aria-label={"Выше · " + e.title}
+            onClick={() => move(e.id, events[i - 1].id)}
+          >
+            <ChevronUp />
+          </button>
+          <button
+            disabled={i === events.length - 1}
+            aria-label={"Ниже · " + e.title}
+            onClick={() => move(e.id, events[i + 1].id)}
+          >
+            <ChevronDown />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+function Place({
+  group,
+  props,
+  edit,
+  create,
+  book,
+  query,
+  partial,
+}: {
+  partial: boolean;
+  group: ReturnType<typeof placesOf>[number];
+  props: Props;
+  edit: (id: string) => void;
+  create: () => void;
+  book: ReturnType<typeof useBook>["book"];
+  query: string;
+}) {
+  const { room, send } = props,
+    master = room.role === "master";
+  const [fold, setFold] = useState<string | null>(null),
+    [sorting, sort] = useState(false);
+  const live = group.events.filter(isOpen);
+  const fighting = room.battles.some((e) => e.phase === "active");
+  const checking = room.challenges.some(
+    (e) => e.phase === "active" && !e.queued,
+  );
+  const matches = group.events.filter(
+    (e) =>
+      isOpen(e) ||
+      [
+        group.title,
+        e.title,
+        sceneType(e)[0],
+        "description" in e ? e.description : "",
+      ].some((v) => locationKey(v).includes(query)),
+  );
+  if (!matches.length) return null;
+  const ordering =
+    master && sorting && !partial && !query && matches.length > 1;
+  const stamp = JSON.stringify([query, ...live.map((e) => e.id)]);
+  const collapsed = fold === stamp;
+  return (
+    <section
+      className={"place" + (live.length ? " occupied" : "")}
+      data-place={group.key}
+    >
+      <div className="placeHead">
+        <button
+          className="placeName"
+          aria-expanded={!collapsed}
+          onClick={() => setFold(collapsed ? null : stamp)}
+        >
+          <MapPin />
+          <span>{group.title}</span>
+          <b>{matches.length}</b>
+          {collapsed ? <ChevronDown /> : <ChevronUp />}
+        </button>
+        {master && (
+          <div className="placeTools">
+            {!partial && !query && matches.length > 1 && (
+              <button
+                aria-pressed={ordering}
+                onClick={() => {
+                  sort(!ordering);
+                  setFold(null);
+                }}
+              >
+                <ArrowUpDown />
+                {ordering ? "Готово" : "Порядок"}
+              </button>
+            )}
+            <button
+              aria-label={"Добавить событие · " + group.title}
+              title="Добавить событие"
+              onClick={() => {
+                setFold(null);
+                sort(false);
+                create();
+              }}
+            >
+              <Plus />
+            </button>
+          </div>
+        )}
+      </div>
+      {collapsed && live.length > 0 && (
+        <small>Активных событий · {live.length}</small>
+      )}
+      {!collapsed && ordering && <Sequence events={group.events} send={send} />}
+      <div className="placeList" hidden={collapsed || ordering}>
+        {matches.map((e) => {
+          const battle = "fighters" in e,
+            active = e.phase === "active";
+          const blocked = unmet(room, battle ? e : startGate(e));
+          const waiting = battle
+            ? !!e.announced
+            : active && !e.participants.length;
+          const paused = active && !battle && fighting;
+          const running = battle && active;
+          const wait = fighting || (battle && checking);
+          const params = {
+            ...props,
+            book,
+            busy: wait || !!blocked,
+            edit: (b: Battle) => edit(b.id),
+          };
+          return (
+            <article
+              key={e.id}
+              className={"scene" + (active ? " current" : "")}
+              id={"scene-" + e.id}
+            >
+              {!running && (
+                <div className="sceneHead">
+                  <SceneTitle event={e} />
+                  <span
+                    className={
+                      "sceneState " +
+                      (paused || waiting || (!active && (blocked || wait))
+                        ? "waiting"
+                        : active
+                          ? "playing"
+                          : "available")
+                    }
+                  >
+                    {paused
+                      ? "Пауза"
+                      : waiting
+                        ? "Ожидание"
+                        : active
+                          ? "В игре"
+                          : blocked
+                            ? "Есть условия"
+                            : wait
+                              ? "Ожидает"
+                              : e.auto
+                                ? "Авто"
+                                : "В планах"}
+                  </span>
+                </div>
+              )}
+              {master && !active && !battle && e.auto && (
+                <p className="eventReason">
+                  Автозапуск · {autoLabel(e.outcome)}
+                </p>
+              )}
+              {master && !active && wait && !blocked && (
+                <p className="eventReason">
+                  {fighting
+                    ? "Сначала завершите бой"
+                    : "Сначала завершите активные проверки"}
+                </p>
+              )}
+              {paused ? (
+                <p>Проверка продолжится после боя.</p>
+              ) : battle ? (
+                active ? (
+                  <LiveBattle {...params} b={e} />
+                ) : master ? (
+                  <DraftBattle key={e.revision} {...params} b={e} />
+                ) : (
+                  <p>{blocked || "Условие выполнено. Ждём начала боя."}</p>
+                )
+              ) : active ? (
+                <Result {...props} c={e} />
+              ) : (
+                <Prepared
+                  {...props}
+                  c={e}
+                  busy={params.busy}
+                  edit={() => edit(e.id)}
+                />
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+export function Checks(props: Props) {
+  const { room } = props,
+    master = room.role === "master";
+  const { book, error } = useBook(room);
+  const all = [...room.challenges, ...room.battles];
+  const rank = new Map(room.eventOrder?.map((id, i) => [id, i]));
+  const pending = all
+    .filter((e) => isOpen(e) || (master && e.phase === "draft"))
+    .sort(
+      (a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size),
+    );
+  const groups = placesOf(pending);
+  const [area, select] = useState<string | null>(null);
+  const [query, search] = useState("");
+  const [editing, set] = useState(master && !pending.length ? "new" : "");
+  const [place, seed] = useState("");
+  const scope = groups.find((g) => g.key === area);
+  const active = pending.filter(isOpen);
+  const filter = locationKey(query);
+  const visible = groups
+    .map((g) =>
+      !scope || scope.key === g.key
+        ? g
+        : { ...g, events: g.events.filter(isOpen) },
+    )
+    .filter((g) => g.events.length)
+    .sort(
+      (a, b) => Number(b.events.some(isOpen)) - Number(a.events.some(isOpen)),
+    );
+  function edit(id: string, location = "") {
+    if (
+      editing &&
+      editing !== id &&
+      !window.confirm("Закрыть текущий редактор без сохранения?")
+    )
+      return;
+    if (
+      editing === "new" &&
+      id === "new" &&
+      place !== location &&
+      !window.confirm("Начать новое событие без сохранения текущего?")
+    )
+      return;
+    seed(location);
+    set(id);
+    requestAnimationFrame(() =>
+      document
+        .querySelector(".eventEditor")
+        ?.scrollIntoView({ block: "start" }),
+    );
+  }
+  function close() {
+    set("");
+    search("");
+    select(null);
+  }
+  const battle = room.battles.find((e) => e.id === editing);
+  return (
+    <div
+      className={
+        "checks atlas " +
+        (master ? "gm" : "spectator") +
+        (pending.length ? "" : " empty")
+      }
+    >
+      <datalist id="locations">
+        {placesOf(all)
+          .filter((g) => g.key)
+          .map((g) => (
+            <option key={g.key} value={g.title} />
+          ))}
+      </datalist>
+      {master && (
+        <aside className="atlasNav">
+          {editing !== "new" && (
+            <button
+              className="primary"
+              onClick={() => edit("new", scope?.key ? scope.title : "")}
+            >
+              <Plus />
+              Новое событие
+            </button>
+          )}
+          {groups.length > 0 && (
+            <>
+              <input
+                aria-label="Поиск по планам"
+                type="search"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+                placeholder="Поиск по планам"
+              />
+              <nav aria-label="Локации">
+                <button aria-pressed={!scope} onClick={() => select(null)}>
+                  Все локации<b>{pending.length}</b>
+                </button>
+                {groups.map((g) => (
+                  <button
+                    key={g.key}
+                    aria-pressed={scope === g}
+                    onClick={() => select(g.key)}
+                  >
+                    <span>{g.title}</span>
+                    <b>{g.events.length}</b>
+                  </button>
+                ))}
+              </nav>
+              <select
+                aria-label="Локация планов"
+                value={scope ? "g" + scope.key : "all"}
+                onChange={(e) =>
+                  select(
+                    e.target.value === "all" ? null : e.target.value.slice(1),
+                  )
+                }
+              >
+                <option value="all">Все локации · {pending.length}</option>
+                {groups.map((g) => (
+                  <option key={g.key} value={"g" + g.key}>
+                    {g.title} · {g.events.length}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          {error && <p>Не удалось загрузить бестиарий</p>}
+        </aside>
+      )}
+      <div className="eventBoard">
+        {master && editing && (
+          <div className="eventEditor" key={editing + ":" + place}>
+            {battle ? (
+              <Builder room={room} send={props.send} b={battle} close={close} />
+            ) : (
+              <Editor
+                {...props}
+                place={place}
+                draft={room.challenges.find((c) => c.id === editing)}
+                close={close}
+              />
+            )}
+          </div>
+        )}
+        {!pending.length && !editing && (
+          <section>
+            <h2>
+              <BookOpen />
+              События
+            </h2>
+            <p>
+              {master
+                ? "Создайте первое событие и укажите локацию."
+                : "Сейчас нет активных событий."}
+            </p>
+          </section>
+        )}
+        {master && pending.length > 0 && (
+          <div className="boardCount">
+            В игре · {active.length}{" "}
+            <span>В планах · {pending.length - active.length}</span>
+          </div>
+        )}
+        <div className="placeGroups">
+          {visible.map((group) => (
+            <Place
+              key={group.key}
+              group={group}
+              props={props}
+              book={book}
+              partial={!!scope && scope.key !== group.key}
+              query={filter}
+              edit={edit}
+              create={() => edit("new", group.key ? group.title : "")}
+            />
+          ))}
+        </div>
+        {filter && <p className="noScenes">Событий не найдено</p>}
+      </div>
+    </div>
+  );
+}
+export function History(props: Props) {
+  const { room } = props;
+  const [area, set] = useState("*");
+  const history = [...room.challenges, ...room.battles]
+    .filter((c) => c.phase === "done" || c.phase === "cancelled")
+    .sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
+  return (
+    <div className="pile">
+      <section>
+        <h2>
+          <ScrollText />
+          История событий
+        </h2>
+        {history.length ? (
+          <select
+            aria-label="Локация истории"
+            value={area}
+            onChange={(e) => set(e.target.value)}
+          >
+            <option value="*">Все локации</option>
+            {placesOf(history).map((p) => (
+              <option key={p.key} value={"g" + p.key}>
+                {p.title} · {p.events.length}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <p>Здесь появятся завершённые и отменённые события.</p>
+        )}
+      </section>
+      {history
+        .filter((c) => area === "*" || "g" + locationKey(c.location) === area)
+        .map((c) =>
+          "fighters" in c ? (
+            <PastBattle key={c.id} b={c} />
+          ) : (
+            <Result key={c.id} {...props} c={c} />
+          ),
+        )}
+    </div>
+  );
+}
