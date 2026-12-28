@@ -106,9 +106,18 @@ export function Builder({
   const [auto, automatic] = useState(!!(b?.auto ?? initial?.auto));
   const [exclude, excludeSet] = useState(
     live
-      ? room.members
-          .filter((m) => !b.fighters.some((f) => f.id === m.character.id))
-          .map((m) => m.character.id)
+      ? [
+          ...new Set([
+            ...(b.exclude ?? []),
+            ...room.members
+              .filter(
+                (m) =>
+                  local(m, b) &&
+                  !b.fighters.some((f) => f.id === m.character.id),
+              )
+              .map((m) => m.character.id),
+          ]),
+        ]
       : (b?.exclude ?? []),
   );
   const [kept, keep] = useState(
@@ -1518,7 +1527,6 @@ export function LiveBattle(props: Playing) {
               </p>
               {confirm === "cancel" ? (
                 <>
-                  <button onClick={() => run("reset")}>Вернуть в планы</button>
                   <button className="danger" onClick={() => run("delete")}>
                     Удалить навсегда
                   </button>
@@ -1541,6 +1549,11 @@ export function LiveBattle(props: Playing) {
                 </>
               )}
               <button onClick={() => ask("")}>Назад</button>
+              {confirm === "cancel" && (
+                <button className="backToPlans" onClick={() => run("reset")}>
+                  Вернуть в планы
+                </button>
+              )}
             </>
           ) : (
             <>

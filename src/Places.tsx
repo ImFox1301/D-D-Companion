@@ -89,6 +89,7 @@ export function PlaceForm({
   const source = room.challenges.find((c) => c.id === after);
   return (
     <form
+      className="locationFields"
       onSubmit={(e) => {
         e.preventDefault();
         void send(
@@ -111,7 +112,7 @@ export function PlaceForm({
       <strong>
         {p?.path ?? (parent ? "Внутри · " + parent : "Новая локация")}
       </strong>
-      <label>
+      <label className={p ? undefined : "wholeField"}>
         Название локации
         <input
           required
@@ -388,7 +389,7 @@ export function LocationControls({
             </div>
           )}
           {p.description && <p>{p.description}</p>}
-          {p.note && <p className="privateNote">Только мастер · {p.note}</p>}
+          {p.note && <p className="privateNote">{p.note}</p>}
           {p.after && (
             <small>
               Вход после ·{" "}

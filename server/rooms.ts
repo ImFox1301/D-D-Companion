@@ -661,12 +661,11 @@ export async function roomService(
       return room(uid, { action: "read", roomId: id });
     }
     check(a !== "battle" || visible, "Нет доступа", 403);
-    // Resolve only the stored encounter, never a command supplied by the arriving player.
-    if (
+    const arrival =
       visible &&
-      !fighting &&
-      ((a === "place" && b.op === "move") || a === "join" || a === "approve")
-    ) {
+      ((a === "place" && b.op === "move") || a === "join" || a === "approve");
+    // Resolve only the stored encounter, never a command supplied by the arriving player.
+    if (arrival && !fighting) {
       const arrivals = await q(
         "SELECT data FROM battles WHERE room=$1 AND data->>'phase'='draft' AND data->>'onEntry'='true' ORDER BY created",
         [id],
@@ -717,6 +716,7 @@ export async function roomService(
           (player, cmd) =>
             economy.snapshot(id, r.packs, members, player, false, cmd, true),
           autoStart,
+          arrival && fighting,
         )
       : [];
     await saveStep?.();

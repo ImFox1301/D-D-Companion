@@ -9,7 +9,7 @@ import {
   speed,
 } from "../src/monsterActions.js";
 import { dice } from "../src/dice.js";
-import { setupHistory, undoStep } from "./battleHistory.js";
+import { setupHistory, undoStep, insertByInitiative } from "./battleHistory.js";
 import { throwDice } from "./roll.js";
 import { spellbook, spellStats } from "../src/magic.js";
 import { advantage } from "../src/battle.js";
@@ -47,6 +47,69 @@ type Undo = {
   wind?: boolean;
 };
 type Saved = Battle & { dynamicOpening?: boolean; undo: Record<string, Undo> };
+const die = () => randomInt(1, 21);
+const base = {
+  dead: false,
+  stable: false,
+  success: 0,
+  failure: 0,
+  reaction: true,
+};
+
+function addHeroes(
+  b: Saved,
+  members: Member[],
+  catalog: Item[],
+  exclude: string[],
+  arriving = false,
+) {
+  const units = b.fighters;
+  const added: Fighter[] = [];
+  for (const m of members) {
+    const h = m.character;
+    if (
+      !local(m, b) ||
+      !m.active ||
+      m.dead ||
+      !m.hp ||
+      exclude.includes(h.id) ||
+      units.some((f) => f.id === h.id)
+    )
+      continue;
+    const dex = mod(h.values[1]),
+      gear = penalties(h, m.bag, catalog),
+      d = gear.blocked ? Math.min(die(), die()) : die();
+    b.undo[h.id] ??= {
+      hp: 0,
+      items: [],
+      slots: 0,
+      antitoxin: m.bag.antitoxinUntil,
+      wind: m.bag.windUsed,
+    };
+    const fighter: Fighter = {
+      arrived: arriving || undefined,
+      ...base,
+      id: h.id,
+      user: m.userId,
+      name: fullName(h),
+      hp: m.hp,
+      max: h.hp,
+      ac: h.ac,
+      initiative: d + dex,
+      dex,
+      die: d,
+      gear,
+      attacks: heroAttacks(h, m.bag, catalog),
+      sequence: [],
+      bonus: h.classId === "fighter",
+    };
+    if (arriving) insertByInitiative(b, fighter);
+    else units.push(fighter);
+    added.push(fighter);
+  }
+  return added;
+}
+
 function updateEnding(b: Battle) {
   if (b.phase !== "active") return;
   const allies = b.fighters.filter((f) => f.user),
@@ -97,6 +160,7 @@ export async function battleService(
     cmd?: Record<string, any>,
     use?: (user: string, args: Record<string, any>) => Promise<unknown>,
     autoStart = false,
+    arrival = false,
   ) {
     const book = new Map(library);
     const [config] = await q("SELECT packs FROM rooms WHERE id=$1", [room]);
@@ -133,6 +197,39 @@ export async function battleService(
           room,
           live.id,
         ]);
+    }
+    if (arrival) {
+      const live = rows.find(
+        (b) => b.phase === "active" && b.onEntry && !b.endsAt && !b.resolution,
+      );
+      if (live) {
+        const added = addHeroes(
+          live,
+          members,
+          catalog,
+          live.exclude ?? [],
+          true,
+        );
+        if (added.length) {
+          delete live.fx;
+          delete live.rollFeedback;
+          live.revision++;
+          await q("UPDATE battles SET data=$1 WHERE room=$2 AND id=$3", [
+            JSON.stringify(live),
+            room,
+            live.id,
+          ]);
+          await log(
+            room,
+            "В бой вступили · " +
+              added
+                .map((f) => f.name + " (инициатива " + f.initiative + ")")
+                .join(", "),
+            undefined,
+            locationKey(live.location),
+          );
+        }
+      }
     }
     if (!cmd && master) {
       const live = rows.find((b) => b.phase === "active");
@@ -349,7 +446,7 @@ export async function battleService(
     let target = units.find((t) => t.id === cmd!.target);
     const controls = (f: Fighter) =>
       f.monster ? master : f.user === uid && member(f.id)?.active;
-    const die = () => randomInt(1, 21);
+
     function begin() {
       clearTurn(b!);
       const f = units[b!.index];
@@ -437,51 +534,8 @@ export async function battleService(
           units.splice(units.indexOf(f), 1);
         }
       }
-      const base = {
-        dead: false,
-        stable: false,
-        success: 0,
-        failure: 0,
-        reaction: true,
-      };
-      for (const m of members) {
-        const h = m.character;
-        if (
-          !local(m, b) ||
-          !m.active ||
-          m.dead ||
-          !m.hp ||
-          exclude.includes(h.id) ||
-          units.some((f) => f.id === h.id)
-        )
-          continue;
-        const dex = mod(h.values[1]),
-          gear = penalties(h, m.bag, catalog),
-          d = gear.blocked ? Math.min(die(), die()) : die();
-        b.undo[h.id] ??= {
-          hp: 0,
-          items: [],
-          slots: 0,
-          antitoxin: m.bag.antitoxinUntil,
-          wind: m.bag.windUsed,
-        };
-        units.push({
-          ...base,
-          id: h.id,
-          user: m.userId,
-          name: fullName(h),
-          hp: m.hp,
-          max: h.hp,
-          ac: h.ac,
-          initiative: d + dex,
-          dex,
-          die: d,
-          gear,
-          attacks: heroAttacks(h, m.bag, catalog),
-          sequence: [],
-          bonus: h.classId === "fighter",
-        });
-      }
+      b.exclude = exclude;
+      addHeroes(b, members, catalog, exclude);
       check(
         units.some((f) => f.user),
         "Добавьте героя в бой",
@@ -542,7 +596,6 @@ export async function battleService(
         note = "Изменён состав боя · " + b.title;
       } else {
         delete b.announced;
-        delete b.onEntry;
         b.phase = "active";
         b.round = 1;
         begin();
@@ -598,6 +651,7 @@ export async function battleService(
       if (op === "reset") {
         if (b.dynamicOpening) b.opening = "outcome";
         delete b.dynamicOpening;
+        delete b.onEntry;
         clearTurn(b);
         delete b.endsAt;
         delete b.resolution;

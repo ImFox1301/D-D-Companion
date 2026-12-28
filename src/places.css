@@ -15,17 +15,86 @@
 .mapPanel summary svg {
   vertical-align: middle;
 }
-.mapPanel :is(.row, .travel, .placeParty:not(:empty), form) {
+.mapPanel :is(.row, .travel, .placeParty:not(:empty)) {
   margin-block: 10px;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
-.mapPanel form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+.mapPanel {
+  container-type: inline-size;
 }
+.account .rooms .mapPanel {
+  margin-block: 18px;
+}
+.account .rooms .mapPanel form.locationFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+  margin: 0;
+}
+.account .rooms .locationFields > :is(strong, .row, .wholeField) {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.account .rooms .locationFields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+.account .rooms .locationFields :is(input, textarea, select) {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+}
+.account .rooms .locationFields textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+@container (max-width:540px) {
+  .account .rooms .mapPanel form.locationFields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.account .rooms .createPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  flex: 1 0 100%;
+  margin-bottom: 10px;
+}
+.account .rooms .atlasNav .createPair button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin: 0;
+  padding: 10px 6px;
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: normal;
+  min-width: 0;
+}
+.createPair button:only-child {
+  grid-column: 1/-1;
+}
+.createPair svg {
+  flex-shrink: 0;
+  width: 16px;
+}
+.account .rooms details.gates[data-quick]:not([open]) ~ .row {
+  display: none;
+}
+.account .rooms button.backToPlans {
+  display: flex;
+  margin-top: 10px;
+  flex-basis: 100%;
+  justify-content: center;
+}
+
 .mapPanel .travel {
   align-items: end;
 }

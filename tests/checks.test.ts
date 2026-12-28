@@ -1034,11 +1034,54 @@ it("проверяет цепочки событий, ход боя, откат 
     const inBattle = await walk(basement);
     expect(inBattle.battles[0].phase).toBe("active");
     expect(inBattle.battles[0].fighters).toHaveLength(2);
+    const beforeEntry: Battle = (
+      await run(master, "battle", {
+        op: "end",
+        id: ambushId,
+        revision: inBattle.battles[0].revision,
+      })
+    ).battles[0];
+    await run(b, "place", { op: "move", path: house });
+    const joined: Battle = (
+      await run(b, "place", { op: "move", path: basement })
+    ).battles[0];
+    expect(joined.fighters).toHaveLength(3);
+    const entrant = joined.fighters.find((f) => f.id === b.h.id)!;
+    expect(entrant.die).toBeGreaterThanOrEqual(1);
+    expect(entrant.die).toBeLessThanOrEqual(20);
+    expect(entrant.initiative).toBe(entrant.die + mod(b.h.values[1]));
+    expect(joined.fighters.map((f) => f.initiative)).toEqual(
+      joined.fighters.map((f) => f.initiative).sort((a, b) => b - a),
+    );
+    expect(joined.fighters[joined.index].id).toBe(
+      beforeEntry.fighters[beforeEntry.index].id,
+    );
+    expect(joined.round).toBe(beforeEntry.round);
+    expect(joined.actions).toEqual(beforeEntry.actions);
+    const repeat = (
+      await run(master, "place", { op: "move", path: basement, userId: b.uid })
+    ).battles[0];
+    expect(repeat.fighters).toHaveLength(3);
+    expect(repeat.revision).toBe(joined.revision);
+    const restoredBattle: Battle = (
+      await run(master, "battle", {
+        op: "undo",
+        id: ambushId,
+        revision: joined.revision,
+      })
+    ).battles[0];
+    expect(restoredBattle.fighters.find((f) => f.id === b.h.id)?.die).toBe(
+      entrant.die,
+    );
+    expect(restoredBattle.fighters[restoredBattle.index].id).toBe(
+      inBattle.battles[0].fighters[inBattle.battles[0].index].id,
+    );
     await run(master, "battle", {
       op: "delete",
       id: ambushId,
-      revision: inBattle.battles[0].revision,
+      revision: restoredBattle.revision,
     });
+    await run(master, "place", { op: "move", path: "", userId: b.uid });
     await walk(secret, 403);
     const started = await act(inspect, "start");
     const changePlace = {

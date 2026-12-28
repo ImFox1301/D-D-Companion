@@ -27,6 +27,7 @@ export type Monster = {
   bonus: boolean;
 };
 export type Fighter = {
+  arrived?: boolean;
   gear?: ReturnType<typeof import("./equipment").penalties>;
   prone?: boolean;
   ethereal?: boolean;

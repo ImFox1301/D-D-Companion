@@ -352,6 +352,11 @@ test("Вложенные локации, переходы и личные зам
       .selectOption("Дом › Подвал");
     await expect(cellar.locator(".scene")).toHaveCount(1);
     await button(master, "Настроить условия").click();
+    const gates = master.locator(".scene details.gates[data-quick]");
+    await gates.locator("summary").first().click();
+    await expect(button(master, "Сохранить условия")).toHaveCount(0);
+    await gates.locator("summary").first().click();
+    await expect(button(master, "Сохранить условия")).toBeVisible();
     await expect(
       master.locator(".scene").getByLabel("Завершённое событие"),
     ).toBeVisible();

@@ -1,5 +1,5 @@
 import type { Query } from "./accounts.js";
-import type { Battle } from "../src/battle.js";
+import type { Battle, Fighter } from "../src/battle.js";
 import { isDeepStrictEqual } from "node:util";
 
 type Change = {
@@ -87,7 +87,22 @@ export async function recordStep(
     );
   };
 }
-export async function undoStep(q: Query, room: string, b: Battle) {
+// Insert without reordering existing combatants or resetting the current turn.
+export function insertByInitiative(b: Battle, f: Fighter) {
+  const current = b.fighters[b.index];
+  const pos = b.fighters.findIndex(
+    (other) =>
+      other.initiative < f.initiative ||
+      (other.initiative === f.initiative && other.dex < f.dex),
+  );
+  b.fighters.splice(pos < 0 ? b.fighters.length : pos, 0, f);
+  b.index = b.fighters.indexOf(current);
+}
+export async function undoStep(
+  q: Query,
+  room: string,
+  b: Battle & { undo: Record<string, unknown> },
+) {
   const [step] = await q(
     "SELECT * FROM battle_steps WHERE battle=$1 ORDER BY revision DESC LIMIT 1 FOR UPDATE",
     [b.id],
@@ -129,6 +144,13 @@ export async function undoStep(q: Query, room: string, b: Battle) {
     b.id,
     step.revision,
   ]);
+  // A location transition is independent of the action being undone.
+  for (const f of b.fighters) {
+    if (f.user && f.arrived && !step.previous.undo[f.id]) {
+      insertByInitiative(step.previous, f);
+      step.previous.undo[f.id] = b.undo[f.id];
+    }
+  }
   await q("UPDATE battles SET data=$1 WHERE room=$2 AND id=$3", [
     JSON.stringify({
       ...step.previous,

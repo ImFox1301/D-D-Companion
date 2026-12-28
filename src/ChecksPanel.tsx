@@ -1176,10 +1176,6 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
             <div className="row">
               {live ? (
                 <>
-                  <p>Броски и последствия всех попыток будут отменены.</p>
-                  <button onClick={() => act("reset", { keepSpent: keep })}>
-                    Вернуть в планы
-                  </button>
                   <button
                     className="danger"
                     onClick={() => act("delete", { keepSpent: keep })}
@@ -1197,6 +1193,14 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
               )}
               <button onClick={() => ask(false)}>Назад</button>
             </div>
+            {live && (
+              <button
+                className="backToPlans"
+                onClick={() => act("reset", { keepSpent: keep })}
+              >
+                Вернуть в планы
+              </button>
+            )}
           </>
         ))}
     </section>
@@ -1623,9 +1627,7 @@ function Place({
                 </div>
               )}
               {master && room.eventNotes?.[e.id] && (
-                <p className="privateNote">
-                  Только мастер · {room.eventNotes[e.id]}
-                </p>
+                <p className="privateNote">{room.eventNotes[e.id]}</p>
               )}
               {master &&
                 !active &&
@@ -1830,15 +1832,21 @@ export function Checks(props: Props) {
       </datalist>
       {master && (
         <aside className="atlasNav">
-          {editing !== "new" && (
-            <button
-              className="primary"
-              onClick={() => edit("new", scope?.key ? scope.title : "")}
-            >
+          <div className="createPair">
+            {editing !== "new" && (
+              <button
+                className="primary"
+                onClick={() => edit("new", scope?.key ? scope.title : "")}
+              >
+                <Plus />
+                Новое событие
+              </button>
+            )}
+            <button className="addRoot" onClick={() => addPlace(!creating)}>
               <Plus />
-              Новое событие
+              Новая локация
             </button>
-          )}
+          </div>
           <CampaignMap
             room={room}
             events={pending}
@@ -1863,10 +1871,7 @@ export function Checks(props: Props) {
               });
             }}
           />
-          <button className="addRoot" onClick={() => addPlace(!creating)}>
-            <Plus />
-            Новая локация
-          </button>
+
           {groups.length > 0 && (
             <>
               <input
@@ -2010,9 +2015,7 @@ export function History(props: Props) {
         .map((c) => (
           <div key={c.id}>
             {room.eventNotes?.[c.id] && (
-              <p className="privateNote">
-                Только мастер · {room.eventNotes[c.id]}
-              </p>
+              <p className="privateNote">{room.eventNotes[c.id]}</p>
             )}
             {"fighters" in c ? (
               <PastBattle b={c} />

@@ -30,7 +30,11 @@ export function Gates({
   );
   const source = room.challenges.find((c) => c.id === value.after);
   return (
-    <details className="gates" open={expanded}>
+    <details
+      className="gates"
+      open={expanded}
+      data-quick={expanded || undefined}
+    >
       <summary>
         {label}
         {value.after || value.requires ? " · заданы" : ""}
