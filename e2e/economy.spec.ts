@@ -140,6 +140,93 @@ test("Мастер подключает авторский набор к ком�
     await player.close();
   }
 });
+test("Подкрепление входит в ручной бой, переходы и проверки возвращаются после боя", async ({
+  page: master,
+  browser,
+}) => {
+  const player = await browser.newPage(),
+    first = await browser.newPage();
+  try {
+    await register(master);
+    const { id: roomId } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Тракт",
+      private: false,
+    });
+    const lead = await join(first, roomId, "Рада");
+    const late = await join(player, roomId, "Дарин");
+    const run = (action: string, data = {}) =>
+      post<Room>(master, "rooms", { action, roomId, ...data });
+    const id = randomUUID(),
+      checkId = randomUUID(),
+      location = "Башня";
+    await run("battle", {
+      op: "save",
+      id,
+      title: "Стая",
+      location,
+      monsters: ["wolf"],
+    });
+    await run("check", {
+      op: "save",
+      id: checkId,
+      spec: {
+        title: "Осмотр кладки",
+        location,
+        private: true,
+        mode: "check",
+        stat: 2,
+        dc: 11,
+        formula: "1к20",
+        description: "",
+        tiers: [],
+      },
+    });
+    await run("place", { op: "move", path: location, userId: lead.userId });
+    await run("check", { op: "start", id: checkId });
+    await Promise.all([master, player].map((p) => p.goto("/#room=" + roomId)));
+    await expect(button(master, /Идёт проверка/)).toBeVisible();
+    const started = await run("battle", { op: "start", id, revision: 0 });
+    await expect(button(master, /Идёт проверка/)).toHaveCount(0);
+    await button(player, location).click();
+    const map = player.locator(".mapPanel");
+    await expect(map).toContainText("Переходы откроются после боя");
+    await expect(map.getByRole("button", { name: "Вне локации" })).toHaveCount(
+      0,
+    );
+    await expect(button(player, /Идёт проверка/)).toHaveCount(0);
+    const state = await run("read");
+    const b = state.battles[0],
+      before = started.battles[0];
+    expect(b.fighters[b.index].id).toBe(before.fighters[before.index].id);
+    expect(b.fighters.filter((f) => f.id === late.hero.id)).toHaveLength(1);
+    expect(b.fighters.find((f) => f.id === late.hero.id)?.die).toBeGreaterThan(
+      0,
+    );
+    for (const data of [
+      { action: "place", op: "move", path: "" },
+      { action: "check", op: "rollSelf", id: checkId },
+    ]) {
+      const response = await player.request.post("/api/rooms", {
+        data: { ...data, roomId },
+      });
+      expect(response.status()).toBe(409);
+    }
+    for (const p of [master, player]) {
+      await button(p, "События").click();
+      await expect(p.locator(".unit").first()).toBeVisible();
+      await expect(p.locator("#scene-" + checkId)).toHaveCount(0);
+    }
+    await run("battle", { op: "finish", id, revision: b.revision });
+    await expect(player.locator("#scene-" + checkId)).toBeVisible();
+    await expect(master.locator("#scene-" + checkId)).toBeVisible();
+    await button(player, "Вне локации").click();
+    await expect(button(player, location)).toBeVisible();
+  } finally {
+    await Promise.all([player.close(), first.close()]);
+  }
+});
+
 test("Локации объединяют бои и проверки, порядок сохраняется только у мастера", async ({
   page: master,
   browser,

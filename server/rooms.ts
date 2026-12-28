@@ -887,10 +887,22 @@ export async function roomService(
       );
       eventOrder = ordered.map((e) => e.id);
       if (a === "orderEvents") {
-        const source = ordered.find((e) => e.id === b.from);
+        // Keep the slots of paused checks while the master reorders the visible cards.
+        const paused = new Set(
+          fighting
+            ? challenges.filter((c) => c.phase === "active").map((c) => c.id)
+            : [],
+        );
+        const source = ordered.find(
+          (e) => e.id === b.from && !paused.has(e.id),
+        );
         check(source, "Событие недоступно", 409);
         const group = ordered
-          .filter((e) => locationKey(e.place) === locationKey(source.place))
+          .filter(
+            (e) =>
+              !paused.has(e.id) &&
+              locationKey(e.place) === locationKey(source.place),
+          )
           .map((e) => e.id);
         const to = group.indexOf(b.to);
         check(
@@ -904,6 +916,7 @@ export async function roomService(
         group.splice(to, 0, b.from);
         let cursor = 0;
         eventOrder = ordered.map((e) =>
+          !paused.has(e.id) &&
           locationKey(e.place) === locationKey(source.place)
             ? group[cursor++]
             : e.id,
@@ -943,7 +956,9 @@ export async function roomService(
       eventOrder,
       day: r.day,
       rests: r.rests,
-      challenges: challenges.filter(here),
+      challenges: challenges.filter(
+        (c) => here(c) && (master || !fighting || c.phase !== "active"),
+      ),
       sessions,
       pendingCharacterId: own?.candidate ?? undefined,
       members: master

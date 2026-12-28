@@ -257,13 +257,16 @@ export async function locations(
           "Нет прохода в эту локацию",
           403,
         );
+        const battles = await q(
+          "SELECT data->>'location' AS location, data->'fighters' @> $2::jsonb AS participating FROM battles WHERE room=$1 AND data->>'phase'='active'",
+          [id, JSON.stringify([{ user: uid }])],
+        );
         ensure(
-          !(
-            await q(
-              "SELECT 1 FROM battles WHERE room=$1 AND data->>'phase'='active' AND data->'fighters' @> $2::jsonb AND COALESCE(data->>'location','')=$3",
-              [id, JSON.stringify([{ user: uid }]), v.place],
-            )
-          ).length,
+          !battles.some(
+            (b) =>
+              locationKey(b.location) === locationKey(v.place) &&
+              (v.place || b.participating),
+          ),
           "Дождитесь окончания боя",
           409,
         );

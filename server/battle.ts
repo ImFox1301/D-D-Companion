@@ -201,7 +201,8 @@ export async function battleService(
     }
     if (arrival) {
       const live = rows.find(
-        (b) => b.phase === "active" && b.onEntry && !b.endsAt && !b.resolution,
+        (b) =>
+          b.phase === "active" && !!b.location && !b.endsAt && !b.resolution,
       );
       if (live) {
         const added = addHeroes(

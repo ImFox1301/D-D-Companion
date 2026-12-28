@@ -877,6 +877,7 @@ export function Rooms({
                       </button>
                     ))}
                 {page !== "checks" &&
+                  !room.battles.some((b) => b.phase === "active") &&
                   room.challenges
                     .filter((c) => c.phase === "active")
                     .map((c) => (

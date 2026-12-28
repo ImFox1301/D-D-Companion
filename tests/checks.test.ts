@@ -1034,6 +1034,7 @@ it("проверяет цепочки событий, ход боя, откат 
     const inBattle = await walk(basement);
     expect(inBattle.battles[0].phase).toBe("active");
     expect(inBattle.battles[0].fighters).toHaveLength(2);
+    await walk(house, 409);
     const beforeEntry: Battle = (
       await run(master, "battle", {
         op: "end",
@@ -1081,6 +1082,34 @@ it("проверяет цепочки событий, ход боя, откат 
       id: ambushId,
       revision: restoredBattle.revision,
     });
+    const secondBattle = randomUUID();
+    await run(master, "battle", {
+      op: "save",
+      id: secondBattle,
+      title: "Засада",
+      monsters: ["wolf"],
+      location: basement,
+    });
+    const locked = await run(master, "battle", {
+      op: "start",
+      id: secondBattle,
+      revision: 0,
+      exclude: [a.h.id],
+    });
+    expect(locked.battles[0].fighters.some((f: any) => f.id === a.h.id)).toBe(
+      false,
+    );
+    await walk(house, 409);
+    await run(master, "place", { op: "move", path: house, userId: a.uid });
+    await walk(basement);
+    await walk(house, 409);
+    await run(master, "battle", {
+      op: "delete",
+      id: secondBattle,
+      revision: locked.battles[0].revision,
+    });
+    await walk(house);
+    await walk(basement);
     await run(master, "place", { op: "move", path: "", userId: b.uid });
     await walk(secret, 403);
     const started = await act(inspect, "start");
@@ -1303,12 +1332,36 @@ it("проверяет цепочки событий, ход боя, откат 
     expect((await act(trigger, "finish")).battles[0].phase).toBe("draft");
     const auto = (await act(trigger, "close")).battles[0];
     expect(auto.phase).toBe("active");
+    expect(
+      (await run(a, "read")).challenges.some((c: any) => c.id === parallel),
+    ).toBe(false);
+    await run(a, "check", { op: "rollSelf", id: parallel }, 409);
+    const plan = randomUUID();
+    await act(plan, "save", { spec });
+    const board = await run(master, "read");
+    const visible = new Set(
+      [...board.challenges, ...board.battles]
+        .filter((e) => !e.location && (e.phase === "draft" || e.id === ambush))
+        .map((e) => e.id),
+    );
+    const previous = board.eventOrder.filter((key: string) => visible.has(key));
+    const reordered = await run(master, "orderEvents", {
+      from: plan,
+      to: ambush,
+      previous,
+    });
+    expect(reordered.eventOrder.indexOf(parallel)).toBe(
+      board.eventOrder.indexOf(parallel),
+    );
     await act(parallel, "roll", { heroId: a.h.id, rolls: [7] }, 409);
     const returned = await run(master, "battle", {
       op: "reset",
       revision: auto.revision,
       id: ambush,
     });
+    expect(
+      (await run(a, "read")).challenges.some((c: any) => c.id === parallel),
+    ).toBe(true);
     expect(returned.battles[0]).toMatchObject({
       phase: "draft",
       fighters: [],
@@ -1318,6 +1371,7 @@ it("проверяет цепочки событий, ход боя, откат 
       returned.challenges[0].participants.find((p: any) => p.id === b.h.id)
         .rolls,
     ).toEqual([7]);
+    await act(plan, "cancel");
     await act(parallel, "delete");
     await act(trigger, "cancel");
     await run(master, "battle", {

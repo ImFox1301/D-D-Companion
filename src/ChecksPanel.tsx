@@ -1653,7 +1653,6 @@ function Place({
           const waiting = battle
             ? !!e.announced
             : active && !e.participants.length;
-          const paused = active && !battle && fighting;
           const emptyBattle =
             battle &&
             !!e.location &&
@@ -1677,19 +1676,17 @@ function Place({
               }
               event={e}
               state={
-                paused
-                  ? "Пауза"
-                  : waiting
-                    ? "Ожидание"
-                    : active
-                      ? "В игре"
-                      : e.auto
-                        ? "Авто"
-                        : blocked
-                          ? "Есть условия"
-                          : wait
-                            ? "Ожидает"
-                            : "В планах"
+                waiting
+                  ? "Ожидание"
+                  : active
+                    ? "В игре"
+                    : e.auto
+                      ? "Авто"
+                      : blocked
+                        ? "Есть условия"
+                        : wait
+                          ? "Ожидает"
+                          : "В планах"
               }
             >
               {master && room.eventNotes?.[e.id] && (
@@ -1722,9 +1719,7 @@ function Place({
                     : "Сначала завершите активные проверки"}
                 </p>
               )}
-              {paused ? (
-                <p>Проверка продолжится после боя.</p>
-              ) : battle ? (
+              {battle ? (
                 active ? (
                   <LiveBattle {...params} b={e} />
                 ) : master ? (
@@ -1763,7 +1758,11 @@ export function Checks(props: Props) {
   const { room } = props,
     master = room.role === "master";
   const { book, error } = useBook(room);
-  const all = [...room.challenges, ...room.battles];
+  const fighting = room.battles.some((b) => b.phase === "active");
+  const all = [
+    ...room.challenges.filter((c) => !fighting || c.phase !== "active"),
+    ...room.battles,
+  ];
   const rank = new Map(room.eventOrder?.map((id, i) => [id, i]));
   const pending = all
     .filter((e) => isOpen(e) || (master && e.phase === "draft"))

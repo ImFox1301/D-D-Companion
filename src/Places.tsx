@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   fullName,
+  local,
   parentOf,
   separator,
   adjacent,
@@ -221,7 +222,10 @@ export function Places(props: Props) {
     if (!places.length && !path) return null;
     const up = parentOf(path);
     const fighting = room.battles.some(
-      (b) => b.phase === "active" && b.fighters.some((f) => f.user === uid),
+      (b) =>
+        b.phase === "active" &&
+        local({ place: path }, b) &&
+        (!!path || b.fighters.some((f) => f.user === uid)),
     );
     return (
       <section className="mapPanel">
