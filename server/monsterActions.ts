@@ -7,7 +7,7 @@ import {
   speed,
   type Ability,
 } from "../src/monsterActions.js";
-import { mod } from "../src/rules.js";
+import { passive, testBonus } from "../src/skills.js";
 import { throwDice } from "./roll.js";
 import { randomInt } from "node:crypto";
 
@@ -122,8 +122,7 @@ export function usePower(
         title: "Поглощение жизни · Телосложение",
         values: [roll],
       };
-      const total =
-        roll + mod(hero.values[2]) + (hero.classId === "fighter" ? 2 : 0);
+      const total = roll + testBonus(hero, { stat: 2, save: true }).modifier;
       detail = target.name + " · Телосложение " + total + " против 10";
       if (total < 10) {
         const faces: number[] = [];
@@ -164,7 +163,7 @@ export function usePower(
       const hidden = b.fighters.filter((f) => {
         if (!f.user || f.dead) return false;
         const h = member(f.id)!.character;
-        return total > 10 + mod(h.values[4]) + (h.race === "elf" ? 2 : 0);
+        return total > passive(h);
       });
       actor.hiddenFrom = hidden.map((f) => f.id);
       detail =

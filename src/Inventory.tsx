@@ -1,3 +1,4 @@
+import { SkillSheet } from "./Training";
 import { proficiency, penalties } from "./equipment";
 import { ItemSearch, Options, matches } from "./Catalog";
 import { mod, signed } from "./rules";
@@ -346,6 +347,7 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
               {effects.stealth && " · Помеха на Скрытность"}
               {effects.attack && " · Помеха на атаки оружием"}
             </p>
+            <SkillSheet hero={h} />
             <Spellbook
               owner={owner}
               mine={mine}

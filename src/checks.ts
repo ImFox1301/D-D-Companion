@@ -1,3 +1,5 @@
+import { stats, signed } from "./rules";
+import { dice } from "./dice";
 export type Gate = {
   location?: string;
   outcome?: string;
@@ -13,32 +15,37 @@ export type Outcome = {
   hp: number;
   items: Tier[];
 };
-export type Spec = Gate & {
-  auto?: boolean;
-  tool?: string;
-  consumable?: boolean;
-  quantity?: number;
-  success?: Outcome;
-  failure?: Outcome;
-  title: string;
-  description: string;
-  disadvantage?: boolean;
-  stealth?: boolean;
-  advantage?: boolean;
-  formula: string;
-  stat: number;
-  dc: number | null;
-  private: boolean;
-  targets: string[];
-  options?: string[];
-  mode: "story" | "check" | "group" | "individual";
-  tiers: Tier[];
-};
+export type Spec = Gate &
+  import("./skills").Test & {
+    auto?: boolean;
+    tool?: string;
+    consumable?: boolean;
+    quantity?: number;
+    success?: Outcome;
+    failure?: Outcome;
+    title: string;
+    description: string;
+    disadvantage?: boolean;
+    stealth?: boolean;
+    advantage?: boolean;
+    formula: string;
+    dc: number | null;
+    private: boolean;
+    targets: string[];
+    options?: string[];
+    mode: "story" | "check" | "group" | "individual";
+    tiers: Tier[];
+  };
 export type Participant = {
   id: string;
   userId: string;
   name: string;
   modifier: number;
+  ability?: number;
+  bonus?: number;
+  source?: string;
+  advantageReason?: string;
+  gearReason?: string;
   faces?: number[][];
   mode?: "normal" | "adv" | "dis";
   rolls?: number[];
@@ -82,6 +89,26 @@ export type Challenge = Spec & {
   participants: Participant[];
   awards: Award[];
 };
+export function explain(c: Spec, p: Participant) {
+  const fixed = dice(c.formula)?.bonus ?? 0;
+  return [
+    p.rolls?.join(" + "),
+    fixed ? "Формула " + signed(fixed) : "",
+    stats[c.stat] + " " + signed(p.ability ?? p.modifier),
+    p.bonus ? p.source + " " + signed(p.bonus) : "",
+    p.gearReason,
+    p.advantageReason,
+    p.gearReason || p.advantageReason
+      ? p.mode === "normal"
+        ? "Преимущество и помеха отменены"
+        : p.mode === "adv"
+          ? "Преимущество"
+          : "Помеха"
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 export function earned(tiers: Tier[], total: number) {
   return tiers.filter((t) => total >= t.threshold);
 }

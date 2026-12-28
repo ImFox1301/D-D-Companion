@@ -1,3 +1,5 @@
+import { skills, skillIds, testLabel, threats, type Skill } from "./skills";
+import { explain } from "./checks";
 import { Rewards } from "./Rewards";
 import { ItemSelect } from "./Catalog";
 import { amount, spends } from "./checks";
@@ -317,21 +319,131 @@ function Editor({
           </label>
         ) : (
           <>
-            <div className="pair">
+            <label>
+              Вид проверки
+              <select
+                name="testType"
+                value={
+                  s.save
+                    ? "save"
+                    : s.skill === "tools"
+                      ? "tools"
+                      : s.skill
+                        ? "skill"
+                        : "ability"
+                }
+                onChange={(e) => {
+                  const kind = e.target.value;
+                  const id =
+                    kind === "skill"
+                      ? (skillIds.find((k) => skills[k][1] === s.stat) ??
+                        "perception")
+                      : undefined;
+                  patch({
+                    save: kind === "save",
+                    threat: undefined,
+                    skill: kind === "tools" ? "tools" : id,
+                    stat: id ? skills[id][1] : kind === "tools" ? 1 : s.stat,
+                    stonework: false,
+                    stealth: false,
+                  });
+                }}
+              >
+                <option value="ability">Характеристика</option>
+                <option value="skill">Навык</option>
+                <option value="save">Спасбросок</option>
+                <option value="tools">Воровские инструменты</option>
+              </select>
+            </label>
+            {s.save && (
               <label>
-                Характеристика
+                Против чего спасбросок
                 <select
-                  name="stat"
-                  value={s.stat}
-                  onChange={(e) => patch({ stat: Number(e.target.value) })}
+                  name="threat"
+                  value={s.threat ?? ""}
+                  onChange={(e) =>
+                    patch({
+                      threat: (e.target.value || undefined) as Spec["threat"],
+                    })
+                  }
                 >
-                  {stats.map((name, i) => (
-                    <option key={name} value={i}>
+                  <option value="">Обычный спасбросок</option>
+                  {Object.entries(threats).map(([id, name]) => (
+                    <option key={id} value={id}>
                       {name}
                     </option>
                   ))}
                 </select>
+                {s.threat && (
+                  <small>
+                    Преимущества от расы и противоядия учитываются для каждого
+                    героя отдельно.
+                  </small>
+                )}
               </label>
+            )}
+            {s.skill === "tools" && (
+              <p>
+                Владение инструментами учитывается в броске. Если нужен сам
+                предмет, выберите его в условиях запуска.
+              </p>
+            )}
+            {s.skill === "history" && (
+              <label className="pack-check">
+                <input
+                  type="checkbox"
+                  checked={!!s.stonework}
+                  onChange={(e) => patch({ stonework: e.target.checked })}
+                />
+                Происхождение каменной кладки · знание камня дварфов
+              </label>
+            )}
+            <div className="pair">
+              {s.skill && s.skill !== "tools" ? (
+                <label>
+                  Навык
+                  <select
+                    name="skill"
+                    value={s.skill}
+                    onChange={(e) => {
+                      const skill = e.target.value as Skill;
+                      patch({
+                        skill,
+                        stat: skills[skill][1],
+                        stonework: false,
+                      });
+                    }}
+                  >
+                    {stats.map((name, i) => {
+                      const ids = skillIds.filter((id) => skills[id][1] === i);
+                      return ids.length ? (
+                        <optgroup key={i} label={name}>
+                          {ids.map((id) => (
+                            <option value={id} key={id}>
+                              {skills[id][0]} · {name.slice(0, 3)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ) : null;
+                    })}
+                  </select>
+                </label>
+              ) : (
+                <label>
+                  Характеристика
+                  <select
+                    name="stat"
+                    value={s.stat}
+                    onChange={(e) => patch({ stat: Number(e.target.value) })}
+                  >
+                    {stats.map((name, i) => (
+                      <option key={name} value={i}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 Сложность
                 <input
@@ -377,7 +489,7 @@ function Editor({
               />
               С помехой · худший из двух бросков
             </label>
-            {s.stat === 1 && (
+            {!s.save && !s.skill && s.stat === 1 && (
               <label className="pack-check">
                 <input
                   type="checkbox"
@@ -389,7 +501,11 @@ function Editor({
             )}
             <p>
               {dice(s.formula)
-                ? "К результату добавится модификатор героя."
+                ? s.skill === "stealth"
+                  ? "Помеха от шумного доспеха учитывается автоматически."
+                  : s.skill || s.save
+                    ? "Применятся модификатор характеристики и бонус за владение, если он есть."
+                    : "К результату добавится модификатор героя."
                 : "Пример формулы — 2к6+1к4+4"}
             </p>
             <div className="row">
@@ -579,7 +695,7 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
       {live && c.mode !== "story" && (
         <div className="rollInfo">
           <span>
-            {stats[c.stat]} · {c.formula}
+            {testLabel(c)} · {c.formula}
             {c.advantage && " · С преимуществом"}
             {c.disadvantage && " · С помехой"}
             {c.stealth && " · Скрытность"}
@@ -657,6 +773,7 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                       {p.name} · {p.total} · {p.passed ? "Успех" : "Провал"}{" "}
                       {p.delta ? signed(p.delta) + " ОЗ" : ""}
                     </p>
+                    <span className="checkMath">{explain(c, p)}</span>
                     {p.story && <p>{p.story}</p>}
                     {p.spent && (
                       <p>
@@ -759,7 +876,7 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
         <>
           {!live && (
             <p>
-              {stats[c.stat]} · {c.formula}
+              {testLabel(c)} · {c.formula}
               {c.advantage && " · С преимуществом"}
               {c.disadvantage && " · С помехой"}
               {c.stealth && " · Скрытность"}
@@ -778,6 +895,9 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                 : p.mode === "normal" && c.advantage
                   ? " · Без преимущества"
                   : ""}
+              {p.total === undefined && (
+                <span className="checkMath">{explain(c, p)}</span>
+              )}
               {p.total !== undefined ? (
                 <div className="result">
                   {p.attempts && (
@@ -786,8 +906,8 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                       {p.attempts.map((v) => v.join(" + ")).join(" или ")}
                     </div>
                   )}
-                  {p.rolls?.join(" + ")} {signed(dice(c.formula)!.bonus)}{" "}
-                  {signed(p.modifier)} = <b>{p.total}</b>{" "}
+                  <span className="checkMath">{explain(c, p)}</span>Итого{" "}
+                  <b>{p.total}</b>{" "}
                   {p.passed === true
                     ? "· Успех"
                     : p.passed === false
@@ -1032,7 +1152,7 @@ function Prepared({
       ) : (
         <>
           <p>
-            {stats[c.stat]} · {c.formula}
+            {testLabel(c)} · {c.formula}
             {c.advantage && " · С преимуществом"}
             {c.disadvantage && " · С помехой"}
             {c.stealth && " · Скрытность"}

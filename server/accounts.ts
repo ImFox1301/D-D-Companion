@@ -1,3 +1,4 @@
+import { validTraining } from "../src/skills.js";
 import { characterService } from "./characters.js";
 import { roomService } from "./rooms.js";
 import type { Server } from "socket.io";
@@ -79,7 +80,14 @@ function choices(b: Choices, optional = false): Choices {
       order.length === 6 &&
       initial.order.every((i) => order.includes(i)),
   );
+  requireValue(
+    b.training === undefined || validTraining(b, b.training),
+    "Проверьте владения класса и компетентность",
+  );
   return {
+    training: b.training
+      ? { skills: b.training.skills, expertise: b.training.expertise }
+      : undefined,
     race,
     classId,
     order,

@@ -808,6 +808,13 @@ test("Бросок игрока с преимуществом, атака в б�
     await Promise.all([player, master].map((p) => p.goto("/#room=" + roomId)));
     await button(master, "События").click();
     await field(master, "title").fill("Отыскать следы");
+    await field(master, "testType").selectOption("save");
+    await field(master, "threat").selectOption("poison");
+    await field(master, "stat").selectOption("2");
+    await field(master, "testType").selectOption("skill");
+    await expect(field(master, "threat")).toHaveCount(0);
+    await expect(field(master, "skill").locator("option")).toHaveCount(18);
+    await field(master, "skill").selectOption("survival");
     await field(master, "dc").fill(
       info.project.name === "mobile" ? "99" : "-99",
     );
@@ -819,6 +826,9 @@ test("Бросок игрока с преимуществом, атака в б�
     ).toBeChecked();
     await button(player, /Идёт проверка/).click();
     await expect(player.locator(".rollInfo")).toContainText("С преимуществом");
+    await expect(player.locator(".rollInfo")).toContainText(
+      "Выживание · Мудрость",
+    );
     await button(player, "Пройти проверку").click();
     await expect(player.locator(".outcomeFlash")).toContainText(
       info.project.name === "mobile"
@@ -994,6 +1004,82 @@ test("Итог битвы, досрочное завершение и серве
     await player.close();
   }
 });
+test("Эльф-плут сохраняет компетентность и бросает спасбросок от очарования", async ({
+  page: master,
+  browser,
+}, info) => {
+  const player = await browser.newPage({
+    viewport:
+      info.project.name === "mobile"
+        ? { width: 375, height: 812 }
+        : { width: 1280, height: 800 },
+  });
+  try {
+    await register(master);
+    await register(player);
+    const { id: roomId } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Зачарованный лес",
+      private: false,
+    });
+    await player.goto("/");
+    await button(player, "Создать персонажа").click();
+    await field(player, "firstName").fill("Элира");
+    await field(player, "lastName").fill("Луна");
+    await button(player, "Плут").click();
+    await button(player, "Высший эльф").click();
+    await button(player, "Далее").click();
+    await button(player, "Далее").click();
+    const select = (key: string) => player.getByLabel(key, { exact: true });
+    await select("Навык 3").selectOption("deception");
+    await select("Компетентность 1").selectOption("perception");
+    await select("Компетентность 2").selectOption("tools");
+    await button(player, "Сохранить и выйти").click();
+    await button(player, "Продолжить создание").click();
+    await button(player, "Далее").click();
+    await button(player, "Далее").click();
+    await expect(select("Компетентность 1")).toHaveValue("perception");
+    await button(player, "Завершить создание").click();
+    await expect(player.getByText("Элира Луна", { exact: true })).toBeVisible();
+    const profile: Profile = await (await player.request.get("/api/me")).json();
+    const hero = profile.characters[0];
+    expect(hero.training?.expertise).toEqual(["perception", "tools"]);
+    await post(player, "rooms", {
+      roomId,
+      action: "join",
+      characterId: hero.id,
+    });
+    await Promise.all([player, master].map((p) => p.goto("/#room=" + roomId)));
+    await button(master, "События").click();
+    await field(master, "title").fill("Песня сирены");
+    await field(master, "testType").selectOption("save");
+    await field(master, "stat").selectOption("4");
+    await field(master, "threat").selectOption("charm");
+    await field(master, "dc").fill("12");
+    await capture(master, "save-editor");
+    await button(master, "Сохранить черновик").click();
+    await button(master, "Начать").click();
+    await button(player, /Идёт проверка/).click();
+    await expect(player.locator(".rollInfo")).toContainText(
+      "Спасбросок · Мудрость · Очарование",
+    );
+    await expect(player.locator(".participant .checkMath")).toContainText(
+      "Наследие фей",
+    );
+    await button(player, "Пройти проверку").click();
+    await expect(master.locator(".participant .result")).toContainText(
+      "Два броска",
+    );
+    await expect(player.locator(".participant .result")).toContainText(
+      "Преимущество",
+    );
+    await expect(master.locator(".participant .result")).toHaveText(
+      (await player.locator(".participant .result").textContent())!,
+    );
+  } finally {
+    await player.close();
+  }
+});
 test("Удалённый герой оставляет добычу одному участнику и отправляет уведомление", async ({
   page: master,
   browser,
@@ -1021,6 +1107,11 @@ test("Удалённый герой оставляет добычу одному
       userId,
     });
     await p.goto("/#catalog=" + hero.id);
+    await p.getByText("Выбрать навыки персонажа").click();
+    await p.getByLabel("Навык 1", { exact: true }).selectOption("history");
+    p.once("dialog", (d) => d.accept());
+    await button(p, "Сохранить владения").click();
+    await expect(p.locator(".trainingBook.legacy")).toHaveCount(0);
     p.once("dialog", (d) => d.accept());
     await button(p, "Удалить персонажа").click();
     await expect(q.locator(".lootToast")).toContainText(

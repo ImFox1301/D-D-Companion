@@ -82,6 +82,8 @@ test("Игрок регистрируется, создаёт героя и на
   }
   await expect(button(page, /Перебросить/)).toBeDisabled();
   await button(page, "Далее").click();
+  await page.getByLabel("Навык 1", { exact: true }).selectOption("survival");
+  await capture(page, "training");
   await button(page, "Завершить создание").click();
   const hero = page.getByText("Лира Лунная", { exact: true });
   await expect(hero).toBeVisible();
@@ -91,6 +93,12 @@ test("Игрок регистрируется, создаёт героя и на
   await login(page, username, playerPassword);
   await expect(hero).toBeVisible();
   await hero.click();
+  await page.locator(".trainingBook summary").click();
+  await expect(
+    page.locator(".trainingBook .trained").filter({ hasText: "Выживание" }),
+  ).toHaveCount(1);
+  await expect(page.locator(".trainingBook .trainingGrid>div")).toHaveCount(24);
+  await capture(page, "skill-sheet");
   const input = page.locator('.portraitActions input[type="file"]');
   await input.setInputFiles("public/icon-192.png");
   await button(page, "Сохранить фото").click();

@@ -92,6 +92,7 @@ export const classes = {
   },
 };
 export type Choices = {
+  training?: import("./skills").Training;
   firstName: string;
   lastName: string;
   race: keyof typeof races;

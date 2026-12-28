@@ -16,7 +16,7 @@ import {
   type Award,
 } from "../src/checks.js";
 import { equip, type Item, type Bag } from "../src/equipment.js";
-import { mod } from "../src/rules.js";
+import { advantageSource, threats, skills, testBonus } from "../src/skills.js";
 import { fullName, uuid, type Member } from "../src/rooms.js";
 function check(
   value: unknown,
@@ -44,19 +44,34 @@ export async function checkService(
   ) {
     const active = members.filter((m) => m.active && !m.dead);
     const hero = (id: string) => active.find((m) => m.character.id === id);
-    function mode(c: Challenge, m: Member) {
+    function effects(c: Challenge, m: Member) {
       const gear = penalties(m.character, m.bag, catalog);
-      const dis =
-        c.disadvantage ||
-        (c.stat < 2 && gear.blocked) ||
-        (c.stat === 1 && c.stealth && gear.stealth);
-      return c.advantage
-        ? dis
-          ? ("normal" as const)
-          : ("adv" as const)
-        : dis
-          ? ("dis" as const)
-          : ("normal" as const);
+      const gearReason =
+        c.stat < 2 && gear.blocked
+          ? "Нет владения бронёй или щитом"
+          : (c.skill === "stealth" || (c.stat === 1 && c.stealth)) &&
+              gear.stealth
+            ? "Шумный доспех"
+            : undefined;
+      const dis = c.disadvantage || gearReason;
+      const advantageReason = advantageSource(
+        m.character,
+        c,
+        m.bag.antitoxinUntil,
+      );
+      return {
+        ...testBonus(m.character, c),
+        gearReason,
+        advantageReason,
+        mode:
+          c.advantage || advantageReason
+            ? dis
+              ? ("normal" as const)
+              : ("adv" as const)
+            : dis
+              ? ("dis" as const)
+              : ("normal" as const),
+      };
     }
     function lineup(c: Challenge) {
       return active
@@ -69,7 +84,7 @@ export async function checkService(
           id: m.character.id,
           userId: m.userId,
           name: fullName(m.character),
-          modifier: mod(m.character.values[c.stat]),
+          ...effects(c, m),
         }));
     }
     const read = async () =>
@@ -90,7 +105,8 @@ export async function checkService(
           c.participants = lineup(c);
         for (const p of c.participants) {
           const m = hero(p.id);
-          if (m && p.total === undefined) p.mode = mode(c, m);
+          if (m && c.phase === "active" && p.total === undefined)
+            Object.assign(p, effects(c, m));
         }
         return c;
       });
@@ -136,6 +152,21 @@ export async function checkService(
             s.stat < 6 &&
             (s.dc === null ||
               (Number.isInteger(s.dc) && Math.abs(s.dc) <= 999)),
+        );
+        check(
+          (s.threat === undefined ||
+            (s.save === true &&
+              typeof s.threat === "string" &&
+              Object.hasOwn(threats, s.threat))) &&
+            (s.save === undefined || typeof s.save === "boolean") &&
+            (s.skill === undefined ||
+              (!s.save &&
+                (s.skill === "tools" ||
+                  (typeof s.skill === "string" &&
+                    Object.hasOwn(skills, s.skill) &&
+                    skills[s.skill][1] === s.stat)))) &&
+            (!s.stonework || s.skill === "history"),
+          "Навык не соответствует характеристике или спасброску",
         );
         check(!s.auto || s.after, "Выберите предшествующее событие");
         check(typeof s.private === "boolean");
@@ -251,9 +282,14 @@ export async function checkService(
           title: s.title.trim(),
           description: s.description,
           stat: s.stat,
+          skill: s.mode === "story" ? undefined : s.skill,
+          save: s.mode !== "story" && s.save === true,
+          threat: s.mode === "story" ? undefined : s.threat,
+          stonework:
+            s.mode !== "story" && s.skill === "history" && s.stonework === true,
           disadvantage:
             s.mode !== "story" && !s.advantage && s.disadvantage === true,
-          stealth: s.stat === 1 && s.stealth === true,
+          stealth: !s.skill && !s.save && s.stat === 1 && s.stealth === true,
           advantage: s.mode !== "story" && s.advantage === true,
           formula: formula.formula,
           dc: s.mode === "story" ? null : s.dc,
@@ -381,7 +417,7 @@ export async function checkService(
               403,
             );
           const formula = c.formula;
-          p.mode = mode(c, hero(p.id)!);
+          Object.assign(p, effects(c, hero(p.id)!));
           const twice = p.mode !== "normal";
           const faces: number[][] = [];
           const attempts = digital
@@ -584,7 +620,7 @@ export async function checkService(
                   id: m.character.id,
                   userId: m.userId,
                   name: fullName(m.character),
-                  modifier: mod(m.character.values[c!.stat]),
+                  ...effects(c!, m),
                 }));
           } else {
             c.result = result;

@@ -1,3 +1,4 @@
+import { validTraining } from "../src/skills.js";
 import { collectItems } from "./inheritance.js";
 import type { FastifyInstance } from "fastify";
 import type { Query, Execute } from "./accounts.js";
@@ -81,8 +82,9 @@ export async function characterService(
       ]);
     } else {
       ensure(
-        body.op === "delete" && body.confirm === true,
-        "Подтвердите удаление",
+        (body.op === "delete" || body.op === "training") &&
+          body.confirm === true,
+        "Подтвердите изменение персонажа",
       );
       const [busy] = await q(
         `SELECT room FROM battles WHERE data->>'phase'='active' AND (data->'fighters' @> $1::jsonb OR data->'undo' ? $3)
@@ -98,6 +100,23 @@ export async function characterService(
         "Персонаж участвует в бою или проверке. Сначала завершите событие.",
         409,
       );
+      if (body.op === "training") {
+        ensure(!hero.training, "Владения уже выбраны", 409);
+        ensure(
+          validTraining(hero, body.training),
+          "Проверьте владения класса и компетентность",
+        );
+        hero.training = {
+          skills: body.training.skills,
+          expertise: body.training.expertise,
+        };
+        await q("UPDATE characters SET data=$1 WHERE id=$2 AND owner=$3", [
+          JSON.stringify(hero),
+          hero.id,
+          uid,
+        ]);
+        return [...changed];
+      }
       for (const seat of seats) {
         if (seat.hero === hero.id && seat.state === "joined")
           await q("INSERT INTO room_events(room,id,text) VALUES($1,$2,$3)", [

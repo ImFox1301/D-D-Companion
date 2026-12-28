@@ -5,20 +5,12 @@ import { dice } from "./dice";
 import { stats, mod, signed } from "./rules";
 import { ArtPicker } from "./ItemArt";
 
-const skills = [
-  ["Атлетика"],
-  ["Акробатика", "Ловкость рук", "Скрытность"],
-  [],
-  ["Анализ", "История", "Магия", "Природа", "Религия"],
-  [
-    "Внимательность",
-    "Выживание",
-    "Медицина",
-    "Проницательность",
-    "Уход за животными",
-  ],
-  ["Выступление", "Запугивание", "Обман", "Убеждение"],
-];
+import { skills as catalog } from "./skills";
+const skills: string[][] = stats.map((_, i) =>
+  Object.values(catalog)
+    .filter(([, stat]) => stat === i)
+    .map(([name]) => name),
+);
 const attack = (): Attack => ({
   key: "0",
   name: "Удар",

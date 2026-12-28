@@ -1,3 +1,4 @@
+import { LegacyTraining } from "./Training";
 import { CharacterActions } from "./CharacterActions";
 import { BattleClock, useOutcomes } from "./OutcomeEffect";
 import { Rest } from "./Rest";
@@ -620,6 +621,13 @@ export function Rooms({
               <section>
                 <CharacterActions hero={chosen} update={updateProfile} />
                 <h2>Лист персонажа</h2>
+                {!chosen.training && (
+                  <LegacyTraining
+                    key={chosen.id}
+                    hero={chosen}
+                    update={updateProfile}
+                  />
+                )}
                 <Summary hero={chosen} />
                 <h3>Стартовое снаряжение</h3>
                 <p>{chosen.items.join(", ")}</p>

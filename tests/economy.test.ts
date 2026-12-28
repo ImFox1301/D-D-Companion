@@ -126,6 +126,110 @@ describe.sequential("Снаряжение и обмен", () => {
     };
   }
 
+  it("сохраняет владения один раз, рассчитывает навыки и спасброски, учитывает доспехи", async () => {
+    const { a, b, master, read, fighter, grant, play } = await party();
+    const config = {
+      op: "training",
+      id: a.id,
+      confirm: true,
+      training: { skills: ["athletics", "perception"], expertise: [] },
+    };
+    denied(await request("character", bob.cookie, config));
+    denied(
+      await request("character", ann.cookie, {
+        ...config,
+        training: { skills: ["athletics", "arcana"], expertise: [] },
+      }),
+    );
+    ok(await request("character", ann.cookie, config));
+    denied(await request("character", ann.cookie, config));
+    expect(member(await read(), ann).character.training).toEqual(
+      config.training,
+    );
+    const spec = {
+      mode: "check",
+      stat: 4,
+      skill: "perception",
+      formula: "1к20+1",
+      dc: 12,
+      targets: [],
+      private: false,
+      description: "",
+      title: "След",
+      tiers: [],
+    };
+    const id = randomUUID();
+    const act = (op: string, data = {}) => master("check", { id, op, ...data });
+    denied(await act("save", { spec: { ...spec, stat: 0 } }));
+    denied(await act("save", { spec: { ...spec, save: true } }));
+    denied(await act("save", { spec: { ...spec, skill: "bogus" } }));
+    ok(await act("save", { spec }));
+    ok(await act("start"));
+    denied(
+      await request("character", bob.cookie, {
+        ...config,
+        id: b.id,
+        training: { skills: ["arcana", "medicine"], expertise: [] },
+      }),
+    );
+    const p = ok(
+      await act("roll", { heroId: a.id, rolls: [10], modifier: 99 }),
+    ).challenges[0].participants.find((x) => x.id === a.id)!;
+    expect(p.bonus).toBe(2);
+    expect(p.total).toBe(13 + Math.floor((a.values[4] - 10) / 2));
+    ok(await act("reset"));
+    ok(await act("save", { spec: { ...spec, skill: "stealth", stat: 1 } }));
+    const start = ok(await act("start")).challenges[0];
+    expect(start.participants.find((x) => x.id === a.id)?.mode).toBe("dis");
+    const roll = ok(
+      await fighter("check", {
+        id,
+        op: "rollSelf",
+        heroId: a.id,
+        revision: start.revision,
+      }),
+    ).challenges[0].participants.find((x) => x.id === a.id)!;
+    expect(roll.attempts).toHaveLength(2);
+    expect(roll.rolls![0]).toBe(Math.min(...roll.attempts!.map((x) => x[0])));
+    ok(await act("reset"));
+    ok(
+      await act("save", {
+        spec: { ...spec, skill: undefined, save: true, stat: 0 },
+      }),
+    );
+    const save = ok(await act("start")).challenges[0];
+    expect(save.participants.find((x) => x.id === a.id)).toMatchObject({
+      bonus: 2,
+      mode: "normal",
+    });
+    expect(save.participants.find((x) => x.id === b.id)?.bonus).toBe(0);
+    ok(await act("reset"));
+    ok(await grant(ann, "antitoxin", 1));
+    ok(await play("use", { item: "antitoxin", userId: ann.userId }));
+    const poison = {
+      ...spec,
+      skill: undefined,
+      save: true,
+      threat: "poison",
+      stat: 2,
+    };
+    ok(await act("save", { spec: poison }));
+    const startPoison = ok(await act("start")).challenges[0];
+    expect(startPoison.participants.find((x) => x.id === a.id)).toMatchObject({
+      bonus: 2,
+      mode: "adv",
+      advantageReason: "Противоядие",
+    });
+    expect(startPoison.participants.find((x) => x.id === b.id)?.mode).toBe(
+      "normal",
+    );
+    const normal = ok(
+      await act("advantage", { enabled: false, disadvantage: true }),
+    ).challenges[0];
+    expect(normal.participants.find((x) => x.id === a.id)?.mode).toBe("normal");
+    expect(normal.participants.find((x) => x.id === b.id)?.mode).toBe("dis");
+    ok(await act("delete"));
+  });
   it("обновляет версию набора в комнате и запрещает подключение чужого набора", async () => {
     type Sets = { sets: { id: string; version: number }[] };
     const set = (name: string) => ({

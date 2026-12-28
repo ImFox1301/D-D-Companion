@@ -1,3 +1,4 @@
+import { SkillSheet } from "./Training";
 import { Castle, Heart, Shield } from "lucide-react";
 import { type Choices, races, stats, mod, signed, sheet } from "./rules";
 export function Portrait({
@@ -45,6 +46,7 @@ export function Summary({ hero }: { hero: ReturnType<typeof sheet> }) {
           </div>
         ))}
       </div>
+      <SkillSheet hero={hero} />
       <h3>Основные атаки</h3>
       {hero.attacks.map((a) => (
         <p key={a}>{a}</p>

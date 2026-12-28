@@ -1,3 +1,5 @@
+import { TrainingEditor } from "./Training";
+import { suggested } from "./skills";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
   Eye,
@@ -154,7 +156,10 @@ function Wizard({
   update: (d: Profile) => void;
   exit: () => void;
 }) {
-  const [c, change] = useState(draft.choices),
+  const [c, change] = useState<Choices>(() => ({
+      ...draft.choices,
+      training: draft.choices.training ?? suggested(draft.choices),
+    })),
     [step, next] = useState(0);
   const [hint, showHint] = useState<number | null>(null);
   useEffect(() => {
@@ -188,7 +193,15 @@ function Wizard({
   const hero = sheet(c, draft.rolls),
     role = classes[c.classId],
     race = races[c.race];
-  const set = (v: Partial<Choices>) => change({ ...c, ...v });
+  const set = (v: Partial<Choices>) => {
+    const next = { ...c, ...v };
+    if (next.classId !== c.classId || next.race !== c.race)
+      next.training = suggested(
+        next,
+        next.classId === c.classId ? c.training : undefined,
+      );
+    change(next);
+  };
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const revision = useRef(draft.revision),
     queue = useRef(Promise.resolve());
@@ -253,7 +266,9 @@ function Wizard({
           Сохранить и выйти
         </button>
       </div>
-      <h1>{["Новый персонаж", "Характеристики", "Снаряжение"][step]}</h1>
+      <h1>
+        {["Новый персонаж", "Характеристики", "Навыки и снаряжение"][step]}
+      </h1>
       <form onSubmit={submit}>
         {step === 0 ? (
           <>
@@ -420,6 +435,11 @@ function Wizard({
                 </p>
               </div>
             </div>
+            <TrainingEditor
+              hero={hero}
+              change={(training) => set({ training })}
+            />
+            <h3>Стартовый комплект</h3>
             <div className="kits">
               {role.kits.map((kit, i) => (
                 <button

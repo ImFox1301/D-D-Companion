@@ -1,3 +1,4 @@
+import { testBonus } from "../src/skills.js";
 import { clearTurn, d20 as savingDie, usePower } from "./monsterActions.js";
 import {
   charges,
@@ -1159,8 +1160,7 @@ export async function battleService(
               b.fx.extra = saves;
               const save =
                 Math.min(...saves) +
-                mod(h.values[0]) +
-                (h.classId === "fighter" ? 2 : 0);
+                testBonus(h, { stat: 0, save: true }).modifier;
               if (save < rush[0]) target.prone = true;
               if (target.prone) b.knocked = target.id;
               note +=

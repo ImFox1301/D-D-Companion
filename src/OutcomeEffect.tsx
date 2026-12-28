@@ -1,3 +1,4 @@
+import { explain } from "./checks";
 import { DiceStage, type Throw } from "./DiceStage";
 import { useState, useEffect, useRef } from "react";
 import { Trophy, Skull, Hourglass } from "lucide-react";
@@ -117,7 +118,7 @@ export function useOutcomes(uid: string) {
                 : "Проверка провалена",
           passed: p.passed,
           total: p.total,
-          detail: c.title,
+          detail: c.title + " · " + explain(c, p),
         });
     }
     if (action === "battle" && (params.digital || params.op === "resolve")) {
