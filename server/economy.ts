@@ -425,6 +425,23 @@ export async function economyService(
           (cmd.enabled
             ? " · ограничения сняты мастером"
             : " · ограничения восстановлены");
+      } else if (op === "transfer" && master) {
+        const from = find(cmd.fromUserId),
+          to = find(userId);
+        ensure(
+          from !== to &&
+            from.character.id === cmd.fromCharacterId &&
+            to.character.id === cmd.characterId,
+          "Проверьте отправителя и получателя",
+          409,
+        );
+        ensure(
+          !from.bag.waivers?.includes(item) || cmd.resetConfirmed === true,
+          "Подтвердите передачу без разрешения мастера",
+          409,
+        );
+        await move(from, to, item, qty);
+        message = "Мастер · " + tradeText(from, to, item, qty);
       } else if (op === "grant" || op === "remove") {
         ensure(master, "Только для мастера", 403);
         const target = find(userId);
@@ -451,6 +468,11 @@ export async function economyService(
         );
         const bag = actor.bag;
         if (op === "transfer") {
+          ensure(
+            !cmd.fromUserId && !cmd.fromCharacterId,
+            "Указывать отправителя может только мастер",
+            403,
+          );
           if (byId(item)?.kind === "potion") await spendAction?.(catalog);
           const other = find(userId);
           ensure(

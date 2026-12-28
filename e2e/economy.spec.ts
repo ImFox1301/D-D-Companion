@@ -53,14 +53,15 @@ async function openInventory(page: Page, roomId: string) {
 }
 
 async function grant(master: Page, asset: string, count: number) {
-  await field(master, "asset").selectOption(asset);
+  await button(master, "Выдать предмет").click();
+  await master.locator('[data-option="' + asset + '"]').click();
   await field(master, "quantity").fill(String(count));
   await field(master, "reason").fill("Награда за спасение каравана");
   await button(master, "Выдать").click();
 }
 
 async function transfer(page: Page, recipient: string, count: number) {
-  await field(page, "recipient").selectOption(recipient);
+  await page.locator('[data-recipient="' + recipient + '"]').click();
   await field(page, "transferQty").fill(String(count));
   await button(page, "Передать").click();
 }
@@ -113,12 +114,18 @@ test("Мастер подключает авторский набор к ком�
     await join(player, roomId, "Эрик");
     await openInventory(player, roomId);
     await button(master, "Инвентарь").click();
-    const option = field(master, "asset").locator("option", {
+    await button(master, "Выдать предмет").click();
+    const picker = master.locator("dialog.itemDialog");
+    await picker.getByRole("button", { name: "Оружие", exact: true }).click();
+    await picker.getByLabel("Сортировка по алфавиту").click();
+    await picker.getByLabel("Поиск по названию").fill("бури");
+    const option = picker.locator("[data-option]", {
       hasText: "Меч бури",
     });
     await expect(option).toHaveCount(1);
     await expect(button(player, /Меч бури/)).toHaveCount(0);
-    await grant(master, (await option.getAttribute("value")) as string, 1);
+    await option.click();
+    await button(master, "Выдать").click();
     await expect(button(player, /Меч бури/)).toBeVisible();
     await expect(button(player, /Меч бури/).locator("img")).toBeVisible();
     await button(player, /Меч бури/).click();
@@ -265,7 +272,7 @@ test("Вложенные локации, переходы и личные зам
       .locator(".details")
       .getByRole("button", { name: "Инвентарь" })
       .click();
-    await expect(field(master, "asset")).toBeVisible();
+    await expect(button(master, "Выдать предмет")).toBeVisible();
     await button(master, "События").click();
     const panel = master.locator(".eventBoard .mapPanel");
     await button(master, "Новая локация").click();
@@ -343,14 +350,17 @@ test("Вложенные локации, переходы и личные зам
     await graph.getByRole("button", { name: "Локации", exact: true }).click();
     await graph.getByRole("button", { name: /Ищем тайник/ }).click();
     await expect(graph).toBeHidden();
+    await button(master, "Развернуть событие · Ищем тайник").click();
     await button(master, "Перенести").click();
     await master.getByLabel("Куда перенести событие").selectOption("Дом");
     await expect(home.locator(":scope > .placeList .scene")).toHaveCount(1);
+    await button(master, "Развернуть событие · Ищем тайник").click();
     await button(master, "Перенести").click();
     await master
       .getByLabel("Куда перенести событие")
       .selectOption("Дом › Подвал");
     await expect(cellar.locator(".scene")).toHaveCount(1);
+    await button(master, "Развернуть событие · Ищем тайник").click();
     await button(master, "Настроить условия").click();
     const gates = master.locator(".scene details.gates[data-quick]");
     await gates.locator("summary").first().click();
@@ -505,6 +515,12 @@ test("Активные герои передают золото напрямую
     await expect(healing(player)).toContainText("2");
     await field(master, "inventoryOwner").selectOption(receiver.userId);
     await expect(healing(master)).toContainText("1");
+    await healing(master).click();
+    await button(master, "Передать").click();
+    await master.locator('[data-recipient="' + sender.userId + '"]').click();
+    await button(master, "Передать").click();
+    await expect(healing(master)).toHaveCount(0);
+    await expect(healing(player)).toContainText("3");
   } finally {
     await Promise.all([player.close(), other.close()]);
   }
@@ -529,11 +545,19 @@ test("Карточка участника и поиск с разными кос
       .locator(".details")
       .getByRole("button", { name: "Инвентарь" })
       .click();
-    await field(master, "asset").selectOption("healing");
-    await field(master, "quantity").fill("2");
+    await grant(master, "healing", 1);
+    await healing(master).click();
+    await button(master, "Выдать").click();
+    await expect(master.locator("dialog.itemDialog .itemInfo")).toContainText(
+      "лечения",
+      { ignoreCase: true },
+    );
     await button(master, "Выдать").click();
     await expect(player.getByText(/Мастер выдал/)).toBeVisible();
     await expect(healing(master)).toContainText("2");
+    await healing(master).click();
+    await button(master, "Изъять").click();
+    await field(master, "quantity").fill("2");
     await button(master, "Изъять").click();
     await expect(healing(master)).toHaveCount(0);
     await expect(player.getByText(/Мастер изъял/)).toBeVisible();
@@ -561,14 +585,17 @@ test("Карточка участника и поиск с разными кос
     await master.getByText("При провале", { exact: true }).click();
     const failure = master.locator(".rewards").last();
     await failure.getByText("Добавить предмет").click();
+    await master.locator('[data-option="rope"]').click();
     await failure.getByLabel("Порог нахождения").fill("4");
     await failure.getByText("Готово").click();
     await expect(failure.locator("strong")).toHaveText("≥ 4");
     const rewards = master.locator(".rewards").first();
     await rewards.getByText("Добавить предмет").click();
+    await master.locator('[data-option="rope"]').click();
     await rewards.getByLabel("Порог нахождения").fill("10");
     await rewards.getByText("Готово").click();
     await rewards.getByText("Добавить предмет").click();
+    await master.locator('[data-option="rope"]').click();
     await rewards.getByLabel("Порог нахождения").fill("20");
     await rewards.getByText("Готово").click();
     await expect(rewards.locator("strong")).toHaveText(["≥ 20", "≥ 10"]);
@@ -783,6 +810,7 @@ test("Решение за столом открывает битву в горо
     await master.getByLabel("Исход события").selectOption({ label: "В город" });
     await master.getByLabel(/Начать бой автоматически/).check();
     await button(master, "Сохранить бой").click();
+    await button(master, "Развернуть событие · Привратник").click();
     await expect(master.getByText(/Автозапуск ·/)).toBeVisible();
     await button(master, "Записать решение").click();
     await expect(master.locator(".unit")).toHaveCount(2);
@@ -950,6 +978,7 @@ test("Повторная попытка взлома, расход набора 
     }
     await button(master, "Отменить событие").click();
     await button(master, "Вернуть в планы").click();
+    await button(master, "Развернуть событие · Взлом сундука").click();
     await select.selectOption(hero.id);
     await button(master, "Начать").click();
     await expect(button(master, "Записать бросок")).toBeVisible();
@@ -1319,6 +1348,24 @@ test("JSON сценария, подтверждение и понятные ош
   });
   await page.goto("/#room=" + roomId);
   await button(page, "События").click();
+  const card = page.locator(".scene").filter({ hasText: "Охрана" });
+  for (const name of ["Начать", "Изменить бой", "Отменить"])
+    await expect(card.getByRole("button", { name, exact: true })).toBeVisible();
+  await expect(card.locator(".partySelect")).toBeHidden();
+  await button(page, "Развернуть событие · Охрана").click();
+  await expect(card.locator(".partySelect")).toBeVisible();
+  await button(page, "Свернуть событие · Охрана").click();
+  await expect(card.locator(".partySelect")).toBeHidden();
+  expect(
+    await page
+      .locator(".scenarioTools")
+      .evaluate(
+        (el) =>
+          el.getBoundingClientRect().top >=
+          document.querySelector(".placeGroups")!.getBoundingClientRect()
+            .bottom,
+      ),
+  ).toBeTruthy();
   const saved = page.waitForEvent("download");
   await button(page, "Экспорт JSON").click();
   const path = await (await saved).path();

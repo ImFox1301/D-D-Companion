@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pencil, Trash2, Plus, Check } from "lucide-react";
-import { ItemSelect } from "./Catalog";
+import { ItemPicker, ItemDialog } from "./ItemPicker";
 import type { Tier } from "./checks";
 import type { Item } from "./equipment";
 export function Rewards({
@@ -13,6 +13,7 @@ export function Rewards({
   change: (items: Tier[]) => void;
 }) {
   const [edit, open] = useState(-1);
+  const [picker, show] = useState<number | null>(null);
   const rows = items.map((t, i) => ({ t, i }));
   rows.sort((a, b) => b.t.threshold - a.t.threshold);
   return (
@@ -33,12 +34,10 @@ export function Rewards({
           <div key={i} className="rewardRow">
             {edit === i ? (
               <div className="rewardEditor">
-                <ItemSelect
-                  name="reward"
-                  catalog={catalog}
-                  value={t.item}
-                  onChange={(item) => set({ item })}
-                />
+                <button type="button" onClick={() => show(i)}>
+                  <Pencil />
+                  {name}
+                </button>
                 <div className="row">
                   <label>
                     Количество
@@ -106,14 +105,28 @@ export function Rewards({
       <button
         type="button"
         disabled={edit !== -1 || items.length >= 60}
-        onClick={() => {
-          open(items.length);
-          change([...items, { threshold: 1, item: "rope", qty: 1 }]);
-        }}
+        onClick={() => show(items.length)}
       >
         <Plus />
         Добавить предмет
       </button>
+      {picker !== null && (
+        <ItemDialog title="Выберите предмет" close={() => show(null)}>
+          <ItemPicker
+            catalog={catalog}
+            pick={(item) => {
+              if (picker === items.length)
+                change([...items, { threshold: 1, qty: 1, item }]);
+              else
+                change(
+                  items.map((t, i) => (i === picker ? { ...t, item } : t)),
+                );
+              open(picker);
+              show(null);
+            }}
+          />
+        </ItemDialog>
+      )}
     </div>
   );
 }

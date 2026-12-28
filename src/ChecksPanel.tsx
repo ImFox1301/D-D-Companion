@@ -158,6 +158,86 @@ function Editor({
     mark(true);
     update({ ...s, ...v });
   }
+  const conditions = (
+    <Gates
+      expanded={quick}
+      auto={s.auto}
+      toggle={(auto) => patch({ auto })}
+      room={room}
+      id={id}
+      value={s}
+      change={(v) => {
+        if (v.requires !== undefined)
+          patch({
+            ...v,
+            tool: undefined,
+            consumable: false,
+            quantity: 1,
+            success: s.success && { ...s.success, consume: undefined },
+            failure: s.failure && { ...s.failure, consume: undefined },
+          });
+        else patch(v.after === "" ? { ...v, auto: false } : v);
+      }}
+    >
+      {s.mode !== "story" && s.requires && (
+        <>
+          <label className="pack-check">
+            <input
+              type="checkbox"
+              checked={!!s.consumable}
+              onChange={(e) =>
+                patch({
+                  consumable: e.target.checked,
+                  either: false,
+                  quantity: s.quantity ?? 1,
+                  success: s.success && {
+                    ...s.success,
+                    consume: undefined,
+                  },
+                  failure: s.failure && {
+                    ...s.failure,
+                    consume: undefined,
+                  },
+                })
+              }
+            />
+            Расходуемый
+          </label>
+          {s.consumable && (
+            <label>
+              Количество
+              <input
+                name="requiredQty"
+                type="number"
+                min={1}
+                max={999}
+                required
+                value={s.quantity === 0 ? "" : (s.quantity ?? 1)}
+                onChange={(e) => patch({ quantity: Number(e.target.value) })}
+              />
+            </label>
+          )}
+          <p>
+            {s.consumable
+              ? "Каждому участнику нужно указанное количество. По умолчанию оно списывается при любом исходе."
+              : "Для попытки нужна одна вещь в рюкзаке героя. Она останется у него."}
+          </p>
+        </>
+      )}
+      {legacyGroup && (
+        <ItemSelect
+          optional
+          label="Дополнительное условие группы"
+          catalog={room.catalog}
+          value={legacyGroup}
+          onChange={(id) => {
+            setLegacyGroup(id);
+            mark(true);
+          }}
+        />
+      )}
+    </Gates>
+  );
   if (battle)
     return (
       <Builder
@@ -256,86 +336,7 @@ function Editor({
             />
           </>
         )}
-        <Gates
-          expanded={quick}
-          auto={s.auto}
-          toggle={(auto) => patch({ auto })}
-          room={room}
-          id={id}
-          value={s}
-          change={(v) => {
-            if (v.requires !== undefined)
-              patch({
-                ...v,
-                tool: undefined,
-                consumable: false,
-                quantity: 1,
-                success: s.success && { ...s.success, consume: undefined },
-                failure: s.failure && { ...s.failure, consume: undefined },
-              });
-            else patch(v.after === "" ? { ...v, auto: false } : v);
-          }}
-        >
-          {s.mode !== "story" && s.requires && (
-            <>
-              <label className="pack-check">
-                <input
-                  type="checkbox"
-                  checked={!!s.consumable}
-                  onChange={(e) =>
-                    patch({
-                      consumable: e.target.checked,
-                      either: false,
-                      quantity: s.quantity ?? 1,
-                      success: s.success && {
-                        ...s.success,
-                        consume: undefined,
-                      },
-                      failure: s.failure && {
-                        ...s.failure,
-                        consume: undefined,
-                      },
-                    })
-                  }
-                />
-                Расходуемый
-              </label>
-              {s.consumable && (
-                <label>
-                  Количество
-                  <input
-                    name="requiredQty"
-                    type="number"
-                    min={1}
-                    max={999}
-                    required
-                    value={s.quantity === 0 ? "" : (s.quantity ?? 1)}
-                    onChange={(e) =>
-                      patch({ quantity: Number(e.target.value) })
-                    }
-                  />
-                </label>
-              )}
-              <p>
-                {s.consumable
-                  ? "Каждому участнику нужно указанное количество. По умолчанию оно списывается при любом исходе."
-                  : "Для попытки нужна одна вещь в рюкзаке героя. Она останется у него."}
-              </p>
-            </>
-          )}
-          {legacyGroup && (
-            <ItemSelect
-              optional
-              label="Дополнительное условие группы"
-              catalog={room.catalog}
-              value={legacyGroup}
-              onChange={(id) => {
-                setLegacyGroup(id);
-                mark(true);
-              }}
-            />
-          )}
-        </Gates>
+        {(quick || s.mode === "story") && conditions}
 
         {!quick && (
           <>
@@ -591,6 +592,7 @@ function Editor({
                     предметов в обоих исходах.
                   </p>
                 )}
+                {conditions}
                 {(["success", "failure"] as const).map((key) => {
                   const branch = s[key] ?? { text: "", hp: 0, items: [] };
                   const update = (v: Partial<typeof branch>) =>
@@ -1456,6 +1458,53 @@ function Quick({ event, props }: { event: Scene; props: Props }) {
     </button>
   );
 }
+function SceneCard({
+  event,
+  state,
+  children,
+}: {
+  event: Scene;
+  state: string;
+  children: React.ReactNode;
+}) {
+  const active = event.phase === "active";
+  const running = active && "fighters" in event;
+  const [expanded, toggle] = useState(active);
+  const tone =
+    state === "В игре"
+      ? "playing"
+      : state === "В планах" || state === "Авто"
+        ? "available"
+        : "waiting";
+  return (
+    <article
+      id={"scene-" + event.id}
+      className={
+        "scene" + (active ? " current" : "") + (expanded ? "" : " folded")
+      }
+    >
+      {!running && (
+        <div className="sceneHead" onClick={() => toggle(!expanded)}>
+          <SceneTitle event={event} />
+          <span className={"sceneState " + tone}>{state}</span>
+          <button
+            type="button"
+            className="sceneToggle"
+            aria-expanded={expanded}
+            aria-label={
+              (expanded ? "Свернуть" : "Развернуть") +
+              " событие · " +
+              event.title
+            }
+          >
+            {expanded ? <ChevronUp /> : <ChevronDown />}
+          </button>
+        </div>
+      )}
+      {children}
+    </article>
+  );
+}
 function Place({
   group,
   children,
@@ -1578,7 +1627,6 @@ function Place({
             ? !!e.announced
             : active && !e.participants.length;
           const paused = active && !battle && fighting;
-          const running = battle && active;
           const emptyBattle =
             battle &&
             !!e.location &&
@@ -1593,40 +1641,25 @@ function Place({
             edit: (b: Battle) => edit(b.id),
           };
           return (
-            <article
-              key={e.id}
-              className={"scene" + (active ? " current" : "")}
-              id={"scene-" + e.id}
+            <SceneCard
+              key={e.id + ":" + e.phase}
+              event={e}
+              state={
+                paused
+                  ? "Пауза"
+                  : waiting
+                    ? "Ожидание"
+                    : active
+                      ? "В игре"
+                      : blocked
+                        ? "Есть условия"
+                        : wait
+                          ? "Ожидает"
+                          : e.auto
+                            ? "Авто"
+                            : "В планах"
+              }
             >
-              {!running && (
-                <div className="sceneHead">
-                  <SceneTitle event={e} />
-                  <span
-                    className={
-                      "sceneState " +
-                      (paused || waiting || (!active && (blocked || wait))
-                        ? "waiting"
-                        : active
-                          ? "playing"
-                          : "available")
-                    }
-                  >
-                    {paused
-                      ? "Пауза"
-                      : waiting
-                        ? "Ожидание"
-                        : active
-                          ? "В игре"
-                          : blocked
-                            ? "Есть условия"
-                            : wait
-                              ? "Ожидает"
-                              : e.auto
-                                ? "Авто"
-                                : "В планах"}
-                  </span>
-                </div>
-              )}
               {master && room.eventNotes?.[e.id] && (
                 <p className="privateNote">{room.eventNotes[e.id]}</p>
               )}
@@ -1682,7 +1715,7 @@ function Place({
                   edit={() => edit(e.id)}
                 />
               )}
-            </article>
+            </SceneCard>
           );
         })}
       </div>
@@ -1848,43 +1881,6 @@ export function Checks(props: Props) {
               Новая локация
             </button>
           </div>
-          <ScenarioFiles
-            room={room}
-            refresh={async () => {
-              set("");
-              seed("");
-              select(null);
-              search("");
-              addPlace(false);
-              reveal((n) => n + 1);
-              await props.send("read", {});
-            }}
-          />
-          <CampaignMap
-            room={room}
-            events={pending}
-            jump={(path, id) => {
-              select(null);
-              search("");
-              reveal((n) => n + 1);
-              requestAnimationFrame(() => {
-                const card =
-                  (id && document.getElementById("scene-" + id)) ||
-                  Array.from(
-                    document.querySelectorAll<HTMLElement>("[data-place]"),
-                  ).find((el) => el.dataset.place === locationKey(path));
-                card?.scrollIntoView({ block: "center", behavior: "smooth" });
-                card?.animate(
-                  [
-                    { outline: "3px solid #d5abff" },
-                    { outline: "3px solid transparent" },
-                  ],
-                  1600,
-                );
-              });
-            }}
-          />
-
           {groups.length > 0 && (
             <>
               <input
@@ -1989,6 +1985,47 @@ export function Checks(props: Props) {
           {visible.filter((g) => parentKey(g.key) === null).map(branch)}
         </div>
         {filter && <p className="noScenes">Событий не найдено</p>}
+        {master && (
+          <footer className="scenarioTools">
+            {" "}
+            <ScenarioFiles
+              room={room}
+              refresh={async () => {
+                set("");
+                seed("");
+                select(null);
+                search("");
+                addPlace(false);
+                reveal((n) => n + 1);
+                await props.send("read", {});
+              }}
+            />
+            <CampaignMap
+              room={room}
+              events={pending}
+              jump={(path, id) => {
+                select(null);
+                search("");
+                reveal((n) => n + 1);
+                requestAnimationFrame(() => {
+                  const card =
+                    (id && document.getElementById("scene-" + id)) ||
+                    Array.from(
+                      document.querySelectorAll<HTMLElement>("[data-place]"),
+                    ).find((el) => el.dataset.place === locationKey(path));
+                  card?.scrollIntoView({ block: "center", behavior: "smooth" });
+                  card?.animate(
+                    [
+                      { outline: "3px solid #d5abff" },
+                      { outline: "3px solid transparent" },
+                    ],
+                    1600,
+                  );
+                });
+              }}
+            />
+          </footer>
+        )}
       </div>
     </div>
   );

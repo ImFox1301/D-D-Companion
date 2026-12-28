@@ -412,7 +412,7 @@
   -webkit-user-select: none;
 }
 .scenarioFiles {
-  flex: 1 0 100%;
+  flex: 2;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -424,4 +424,92 @@
 }
 .scenarioFiles [role="status"] {
   color: #86eace;
+}
+.scenarioTools {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 14px 0 0;
+  border-top: 1px solid #ffffff20;
+}
+.account .rooms .scenarioTools .createPair {
+  margin: 0;
+}
+.account .rooms .scenarioTools button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 9px 5px;
+  font-size: 13px;
+  min-height: 44px;
+  white-space: normal;
+}
+.account .rooms .scenarioTools > .addRoot {
+  flex: 1;
+}
+.scenarioTools button svg {
+  width: 16px;
+  flex-shrink: 0;
+}
+.sceneHead {
+  position: relative;
+  align-items: center;
+}
+.sceneHead .sceneTitle {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.account .rooms .sceneHead .sceneToggle {
+  margin: 0;
+  background: transparent;
+  border: 0;
+  padding: 5px;
+  color: #cebcf7;
+  flex-shrink: 0;
+}
+.sceneHead {
+  cursor: pointer;
+}
+.sceneHead:has(.sceneToggle:focus-visible) {
+  outline: 2px solid #cdb5ff;
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+.scene.folded > :not(.sceneHead, .planBody),
+.scene.folded > .planBody > :not(.row) {
+  display: none !important;
+}
+.scene.folded {
+  padding: 10px 12px;
+}
+.account .rooms .scene.folded .planBody .row {
+  margin-top: 8px;
+  gap: 5px;
+}
+.account .rooms .scene.folded .planBody .row button {
+  padding: 7px 10px;
+  flex: 0 1 auto;
+  min-height: 36px;
+}
+@media (max-width: 600px) {
+  .account .rooms .scenarioTools button {
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12px;
+    padding: 8px 2px;
+  }
+  .sceneHead {
+    gap: 4px;
+  }
+  .account .rooms .scene.folded .planBody .row button {
+    padding: 7px 5px;
+    font-size: 12px;
+    min-height: 40px;
+  }
+  .scene.folded {
+    padding: 9px;
+  }
 }

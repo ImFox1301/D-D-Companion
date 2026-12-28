@@ -324,6 +324,30 @@ describe.sequential("Снаряжение и обмен", () => {
       (await read()).events.filter((e) => e.text.includes("коррекция")),
     ).toHaveLength(1);
   });
+  it("мастер переносит вещи между героями один раз, с проверкой обеих карточек", async () => {
+    const { admin, cast, a, b, read, grant, mage } = await party();
+    ok(await grant(ann, "healing", 2));
+    ok(await mage("leave"));
+    const move = {
+      id: randomUUID(),
+      item: "healing",
+      qty: 1,
+      fromUserId: ann.userId,
+      fromCharacterId: a.id,
+      userId: bob.userId,
+      characterId: b.id,
+    };
+    denied(await cast("transfer", move));
+    denied(await admin("transfer", { ...move, fromCharacterId: b.id }));
+    denied(await admin("transfer", { ...move, characterId: a.id }));
+    denied(await admin("transfer", { ...move, qty: 3 }));
+    ok(await admin("transfer", move));
+    ok(await admin("transfer", move));
+    const room = await read();
+    expect(member(room, ann).bag.items.healing).toBe(1);
+    expect(member(room, bob).bag.items.healing).toBe(1);
+    expect(room.trades).toHaveLength(0);
+  });
   it("проверяет права и количество, повтор команды и гонку за последнюю вещь", async () => {
     const { admin, play, cast, read } = await party();
     const grant = {

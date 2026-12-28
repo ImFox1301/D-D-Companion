@@ -1,6 +1,7 @@
 import { SkillSheet } from "./Training";
 import { proficiency, penalties } from "./equipment";
-import { ItemSearch, Options, matches } from "./Catalog";
+import { ItemPicker, ItemDialog } from "./ItemPicker";
+import { classes } from "./rules";
 import { mod, signed } from "./rules";
 import { heroAttacks } from "./equipment";
 import { Spellbook } from "./Spellbook";
@@ -232,8 +233,7 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
   const [chosen, pick] = useState(""),
     [recipient, target] = useState(""),
     [feedback, report] = useState(""),
-    [asset, choose] = useState("healing"),
-    [filter, search] = useState("");
+    [modal, showModal] = useState<string | null>(null);
   const [throwAt, aim] = useState(uid);
   const [category, group] = useState("all");
   const retry = useRef({ key: "", id: "" });
@@ -252,7 +252,7 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
     ? owner
     : (others.find((m) => m.userId === recipient) ?? others[0]);
   const active = !!actor?.active;
-  const valid = room.catalog.filter((i) => matches(i, filter));
+
   const available = room.catalog.filter(
     (i) => bag.items[i.id] && (i.kind === category || category === "all"),
   );
@@ -262,8 +262,8 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
     report("");
     aim(uid);
     if (nowMaster) {
-      search("");
-      choose(id);
+      showModal(id);
+      return;
     }
     if (window.matchMedia("(max-width:900px)").matches)
       requestAnimationFrame(() =>
@@ -281,7 +281,6 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
       report(note);
     });
   }
-  const held = isCoin(asset) ? owner.wallet[asset] : (bag.items[asset] ?? 0);
 
   return (
     <>
@@ -291,7 +290,7 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
           {feedback}
         </div>
       )}
-      <div className="room-grid">
+      <div className={nowMaster ? "room-grid masterBag" : "room-grid"}>
         <div className="pile">
           <section>
             <div className="row identity">
@@ -362,6 +361,12 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
               select={select}
             />
           </section>
+          {nowMaster && (
+            <button className="primary issueItem" onClick={() => showModal("")}>
+              <Gift />
+              Выдать предмет
+            </button>
+          )}
           <Money member={owner} selected={chosen} select={select} />
           <section>
             <h2>
@@ -402,79 +407,423 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
             {!available.length && <p>В этой категории пока пусто.</p>}
           </section>
         </div>
-        <div ref={operations} className="pile operations">
-          {nowMaster && (
-            <section>
-              <h2>
-                <Gift />
-                Выдача и изъятие
-              </h2>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const form = new FormData(e.currentTarget),
-                    op =
-                      (e.nativeEvent as SubmitEvent).submitter?.getAttribute(
-                        "value",
-                      ) ?? "grant";
-                  const n = Number(form.get("quantity"));
+        {nowMaster ? (
+          modal !== null && (
+            <MasterItem
+              initial={modal}
+              owner={owner}
+              room={room}
+              act={act}
+              close={() => {
+                showModal(null);
+                pick("");
+              }}
+            />
+          )
+        ) : (
+          <div ref={operations} className="pile operations">
+            {item || isCoin(chosen) ? (
+              <section key={chosen}>
+                <h2>
+                  {item ? <Icon item={item} /> : <Coins />}
+                  {name} × {qty}
+                </h2>
+                <p>
+                  {item
+                    ? properties(item)
+                    : "Перевод без размена. Кошелёк общий для всех кампаний героя."}
+                </p>
+                {item && ["weapon", "armor"].includes(item.kind) && (
+                  <>
+                    <p className="gearRules">
+                      {proficiency(h, bag, item).info}
+                    </p>
+                  </>
+                )}
+                {item && <p>{item.source ?? "Базовый каталог · 5e"}</p>}
+                {item &&
+                  mine &&
+                  active &&
+                  (["weapon", "armor"].includes(item.kind) ? (
+                    <>
+                      <button
+                        className="primary"
+                        onClick={() =>
+                          act(
+                            equipped ? "unequip" : "equip",
+                            { item: chosen },
+                            equipped ? "Снаряжение снято" : "Снаряжение надето",
+                          )
+                        }
+                      >
+                        {equipped ? "Снять" : "Экипировать"}
+                      </button>
+                      {item.twoHanded && <p>Двуручное оружие снимает щит.</p>}
+                    </>
+                  ) : !item.usable ? (
+                    <p>Хранится в рюкзаке. Можно передать.</p>
+                  ) : room.battles.some((b) => b.phase === "active") ? (
+                    <p>В бою применяйте вещи из карточки хода.</p>
+                  ) : (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const target = room.members.find(
+                          (m) => m.userId === throwAt,
+                        );
+                        act(
+                          "use",
+                          {
+                            item: chosen,
+                            userId: throwAt,
+                            characterId: target?.character.id,
+                          },
+                          (item.dice
+                            ? "Запрос отправлен мастеру"
+                            : throwAt === uid
+                              ? "Применено"
+                              : "Бросок союзнику") +
+                            " · " +
+                            name,
+                        );
+                      }}
+                    >
+                      {item.kind === "potion" && (
+                        <label>
+                          Применить к
+                          <select
+                            value={throwAt}
+                            onChange={(e) => aim(e.target.value)}
+                          >
+                            {room.members
+                              .filter((m) => m.active)
+                              .map((m) => (
+                                <option key={m.userId} value={m.userId}>
+                                  {m.userId === uid
+                                    ? "Себе"
+                                    : fullName(m.character)}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      )}
+                      {item.dice && <p>Мастер введёт сумму {item.dice}к4.</p>}
+                      <button className="primary">
+                        {throwAt === uid ? "Применить" : "Бросить союзнику"}
+                      </button>
+                    </form>
+                  ))}
+                {!nowMaster && active && destination && qty > 0 && (
+                  <form
+                    key={"move" + chosen}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!confirmTransfer(waived)) return;
+                      act(
+                        "transfer",
+                        {
+                          resetConfirmed: waived,
+                          item: chosen,
+                          userId: destination.userId,
+                          characterId: destination.character.id,
+                          take,
+                          battleRevision: room.battles.find(
+                            (x) => x.phase === "active",
+                          )?.revision,
+                          qty: Number(
+                            new FormData(e.currentTarget).get("transferQty"),
+                          ),
+                        },
+                        destination.active
+                          ? "Передано · " + name
+                          : "Запрос отправлен мастеру",
+                      );
+                    }}
+                  >
+                    <h3>{take ? "Забрать у неактивного героя" : "Обмен"}</h3>
+                    {item?.kind === "potion" &&
+                      room.battles.some((b) => b.phase === "active") && (
+                        <p>Передача зелья расходует действие текущего хода.</p>
+                      )}
+                    {!take && (
+                      <>
+                        <h3>Кому</h3>
+                        <Recipients
+                          members={others}
+                          selected={destination.userId}
+                          pick={target}
+                        />
+                      </>
+                    )}
+                    <label>
+                      Количество
+                      <input
+                        name="transferQty"
+                        type="number"
+                        defaultValue={1}
+                        min={1}
+                        max={qty}
+                        required
+                      />
+                    </label>
+                    {!destination.active && (
+                      <p>У мастера будет 20 секунд на подтверждение.</p>
+                    )}
+                    <button
+                      className="primary"
+                      disabled={room.trades.length > 0}
+                    >
+                      {take
+                        ? isCoin(chosen)
+                          ? "Запросить монеты"
+                          : "Запросить предмет"
+                        : "Передать"}
+                      <ArrowRight />
+                    </button>
+                  </form>
+                )}
+              </section>
+            ) : (
+              !nowMaster && (
+                <section>
+                  <h2>
+                    <HandCoins />
+                    Действия
+                  </h2>
+                  <p>
+                    {take
+                      ? "Выберите предмет или монеты, чтобы запросить их у мастера."
+                      : "Выберите вещь в рюкзаке или монеты в кошельке."}
+                  </p>
+                </section>
+              )
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+function Recipients({
+  members,
+  selected,
+  pick,
+}: {
+  members: Member[];
+  selected: string;
+  pick: (id: string) => void;
+}) {
+  return (
+    <div className="placeParty recipients">
+      {members.map(({ character: h, active, userId }) => (
+        <button
+          type="button"
+          key={h.id}
+          data-recipient={userId}
+          aria-pressed={selected === userId}
+          onClick={() => pick(userId)}
+        >
+          <Portrait race={h.race} photo={h.photo} />
+          <span>
+            {fullName(h)}
+            <small>
+              {classes[h.classId].name} · {active ? "Активен" : "Неактивен"}
+            </small>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+type ItemMode = "catalog" | "view" | "grant" | "remove" | "transfer";
+function MasterItem({
+  room,
+  owner,
+  initial,
+  close,
+  act,
+}: {
+  room: Room;
+  owner: Member;
+  initial: string;
+  close: () => void;
+  act: (op: string, data: Record<string, unknown>, note: string) => void;
+}) {
+  const [step, go] = useState<ItemMode>(initial ? "view" : "catalog"),
+    [asset, pick] = useState(initial),
+    [recipient, choose] = useState("");
+  const h = owner.character,
+    bag = owner.bag;
+  const held = isCoin(asset) ? owner.wallet[asset] : (bag.items[asset] ?? 0);
+  const waived = !!bag.waivers?.includes(asset);
+  const item = room.catalog.find((i) => i.id === asset);
+  const others = room.members.filter((m) => m.userId !== owner.userId);
+  const to = others.find((m) => m.character.id === recipient);
+  const name = itemName(room, asset);
+  const action = {
+    grant: "Выдать",
+    remove: "Изъять",
+    transfer: "Передать",
+    view: "Предмет",
+    catalog: "Выдать предмет",
+  }[step];
+  const title =
+    step === "catalog"
+      ? action
+      : step === "view"
+        ? "Инвентарь · " + fullName(h)
+        : action + " · " + fullName(h);
+  return (
+    <ItemDialog title={title} close={close}>
+      {step === "catalog" ? (
+        <ItemPicker
+          withCoins
+          catalog={room.catalog}
+          pick={(id) => {
+            pick(id);
+            go("grant");
+          }}
+        />
+      ) : !item && !isCoin(asset) ? (
+        <p>Предмет больше недоступен.</p>
+      ) : (
+        <>
+          <div className="itemInfo">
+            <h3>
+              {item ? <Icon item={item} /> : <Coins />}
+              {name}
+            </h3>
+            <p>
+              {item
+                ? properties(item)
+                : "Кошелёк общий для всех кампаний героя."}
+            </p>
+            {item && <small>{item.source ?? "Базовый каталог · 5e"}</small>}
+            <p>
+              У героя · {held}
+              {bag.equipped.includes(asset) ? " · Экипировано" : ""}
+            </p>
+            {item && ["weapon", "armor"].includes(item.kind) && (
+              <p>{proficiency(h, bag, item).info}</p>
+            )}
+          </div>
+          {step === "view" ? (
+            <>
+              {item && ["weapon", "armor"].includes(item.kind) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    act(
+                      "waiver",
+                      {
+                        userId: owner.userId,
+                        characterId: h.id,
+                        item: asset,
+                        enabled: !waived,
+                      },
+                      waived
+                        ? "Ограничения восстановлены"
+                        : "Ограничения сняты",
+                    );
+                    close();
+                  }}
+                >
+                  {waived ? "Вернуть ограничения" : "Снять ограничения"}
+                </button>
+              )}
+              <div className="row">
+                <button className="primary" onClick={() => go("grant")}>
+                  <Gift />
+                  Выдать
+                </button>
+                <button disabled={!held} onClick={() => go("remove")}>
+                  Изъять
+                </button>
+                <button
+                  disabled={!held || !others.length}
+                  onClick={() => go("transfer")}
+                >
+                  Передать
+                  <ArrowRight />
+                </button>
+              </div>
+            </>
+          ) : (
+            <form
+              key={step + asset}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = new FormData(e.currentTarget),
+                  qty = Number(form.get("quantity"));
+                if (step === "transfer") {
+                  if (!to || !confirmTransfer(waived)) return;
                   act(
-                    op,
+                    step,
+                    {
+                      fromUserId: owner.userId,
+                      fromCharacterId: h.id,
+                      userId: to.userId,
+                      characterId: to.character.id,
+                      item: asset,
+                      qty,
+                      resetConfirmed: waived,
+                    },
+                    "Передано · " +
+                      name +
+                      " × " +
+                      qty +
+                      " → " +
+                      fullName(to.character),
+                  );
+                } else
+                  act(
+                    step,
                     {
                       userId: owner.userId,
                       characterId: h.id,
                       item: asset,
-                      qty: n,
+                      qty,
                       reason: form.get("reason"),
                     },
-                    (op === "grant" ? "Выдано" : "Изъято") +
+                    (step === "grant" ? "Выдано" : "Изъято") +
                       " · " +
-                      itemName(room, asset) +
+                      name +
                       " × " +
-                      n,
+                      qty,
                   );
-                }}
-              >
-                <ItemSearch
-                  label="Каталог"
-                  query={filter}
-                  search={(s) => {
-                    search(s);
-                    choose(room.catalog.find((i) => matches(i, s))?.id ?? "");
-                  }}
-                  items={valid}
-                  pick={choose}
-                />
-                <select
-                  name="asset"
-                  value={asset}
-                  aria-label="Предмет или монеты"
-                  required
-                  onChange={(e) => choose(e.target.value)}
-                >
-                  {!valid.length && <option value="">Не найдено</option>}
-                  <optgroup label="Монеты">
-                    {denominations.map((c) => (
-                      <option key={c} value={c}>
-                        {coins[c]}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <Options items={valid} />
-                </select>
-                <p>{valid.filter((i) => i.id === asset).map(properties)}</p>
-                <p>У героя · {held}</p>
-                <label>
-                  Количество
-                  <input
-                    name="quantity"
-                    required
-                    min={1}
-                    max={1000000}
-                    type="number"
-                    defaultValue="1"
+                close();
+              }}
+            >
+              {step === "grant" && (
+                <button type="button" onClick={() => go("catalog")}>
+                  Другой предмет
+                </button>
+              )}
+              {step === "transfer" && (
+                <>
+                  <h3>Кому</h3>
+                  <Recipients
+                    members={others}
+                    selected={to?.userId ?? ""}
+                    pick={(id) =>
+                      choose(others.find((m) => m.userId === id)!.character.id)
+                    }
                   />
-                </label>
+                </>
+              )}
+              <label>
+                Количество
+                <input
+                  name="quantity"
+                  required
+                  min={1}
+                  max={step === "grant" ? 1000000 : Math.min(held, 1000000)}
+                  type="number"
+                  defaultValue="1"
+                />
+              </label>
+              {step !== "transfer" && (
                 <label>
                   Причина (необязательно)
                   <input
@@ -483,228 +832,36 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
                     placeholder="Например, награда за разведку"
                   />
                 </label>
-                <div className="row">
-                  <button value="grant" className="primary">
-                    Выдать
-                  </button>
-                  {held > 0 && <button value="remove">Изъять</button>}
-                </div>
-              </form>
-              {room.packs.length > 0 && (
-                <p>
-                  Подключено ·{" "}
-                  {room.packs.map((p) => p.name + " v" + p.version).join(", ")}
-                </p>
               )}
-            </section>
-          )}
-          {item || isCoin(chosen) ? (
-            <section key={chosen}>
-              <h2>
-                {item ? <Icon item={item} /> : <Coins />}
-                {name} × {qty}
-              </h2>
-              <p>
-                {item
-                  ? properties(item)
-                  : "Перевод без размена. Кошелёк общий для всех кампаний героя."}
-              </p>
-              {item && ["weapon", "armor"].includes(item.kind) && (
-                <>
-                  <p className="gearRules">{proficiency(h, bag, item).info}</p>
-                  {nowMaster && (
-                    <button
-                      onClick={() =>
-                        act(
-                          "waiver",
-                          {
-                            userId: owner.userId,
-                            characterId: h.id,
-                            item: chosen,
-                            enabled: !waived,
-                          },
-                          waived
-                            ? "Ограничения восстановлены"
-                            : "Ограничения сняты",
-                        )
-                      }
-                    >
-                      {waived ? "Вернуть ограничения" : "Снять ограничения"}
-                    </button>
-                  )}
-                </>
-              )}
-              {item && <p>{item.source ?? "Базовый каталог · 5e"}</p>}
-              {item &&
-                mine &&
-                active &&
-                (["weapon", "armor"].includes(item.kind) ? (
-                  <>
-                    <button
-                      className="primary"
-                      onClick={() =>
-                        act(
-                          equipped ? "unequip" : "equip",
-                          { item: chosen },
-                          equipped ? "Снаряжение снято" : "Снаряжение надето",
-                        )
-                      }
-                    >
-                      {equipped ? "Снять" : "Экипировать"}
-                    </button>
-                    {item.twoHanded && <p>Двуручное оружие снимает щит.</p>}
-                  </>
-                ) : !item.usable ? (
-                  <p>Хранится в рюкзаке. Можно передать.</p>
-                ) : room.battles.some((b) => b.phase === "active") ? (
-                  <p>В бою применяйте вещи из карточки хода.</p>
-                ) : (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const target = room.members.find(
-                        (m) => m.userId === throwAt,
-                      );
-                      act(
-                        "use",
-                        {
-                          item: chosen,
-                          userId: throwAt,
-                          characterId: target?.character.id,
-                        },
-                        (item.dice
-                          ? "Запрос отправлен мастеру"
-                          : throwAt === uid
-                            ? "Применено"
-                            : "Бросок союзнику") +
-                          " · " +
-                          name,
-                      );
-                    }}
-                  >
-                    {item.kind === "potion" && (
-                      <label>
-                        Применить к
-                        <select
-                          value={throwAt}
-                          onChange={(e) => aim(e.target.value)}
-                        >
-                          {room.members
-                            .filter((m) => m.active)
-                            .map((m) => (
-                              <option key={m.userId} value={m.userId}>
-                                {m.userId === uid
-                                  ? "Себе"
-                                  : fullName(m.character)}
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                    )}
-                    {item.dice && <p>Мастер введёт сумму {item.dice}к4.</p>}
-                    <button className="primary">
-                      {throwAt === uid ? "Применить" : "Бросить союзнику"}
-                    </button>
-                  </form>
-                ))}
-              {!nowMaster && active && destination && qty > 0 && (
-                <form
-                  key={"move" + chosen}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (
-                      waived &&
-                      !window.confirm(
-                        "Разрешение мастера не передаётся вместе с предметом. У получателя будут действовать его правила экипировки. Передать?",
-                      )
-                    )
-                      return;
-                    act(
-                      "transfer",
-                      {
-                        resetConfirmed: waived,
-                        item: chosen,
-                        userId: destination.userId,
-                        characterId: destination.character.id,
-                        take,
-                        battleRevision: room.battles.find(
-                          (x) => x.phase === "active",
-                        )?.revision,
-                        qty: Number(
-                          new FormData(e.currentTarget).get("transferQty"),
-                        ),
-                      },
-                      destination.active
-                        ? "Передано · " + name
-                        : "Запрос отправлен мастеру",
-                    );
-                  }}
+              <div className="row">
+                <button
+                  className="primary"
+                  disabled={step === "transfer" && !to}
                 >
-                  <h3>{take ? "Забрать у неактивного героя" : "Обмен"}</h3>
-                  {item?.kind === "potion" &&
-                    room.battles.some((b) => b.phase === "active") && (
-                      <p>Передача зелья расходует действие текущего хода.</p>
-                    )}
-                  {!take && (
-                    <label>
-                      Получатель
-                      <select
-                        name="recipient"
-                        value={destination.userId}
-                        onChange={(e) => target(e.target.value)}
-                      >
-                        {others.map((m) => (
-                          <option key={m.userId} value={m.userId}>
-                            {fullName(m.character)}
-                            {m.active ? "" : " · Неактивен"}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  <label>
-                    Количество
-                    <input
-                      name="transferQty"
-                      type="number"
-                      defaultValue={1}
-                      min={1}
-                      max={qty}
-                      required
-                    />
-                  </label>
-                  {!destination.active && (
-                    <p>У мастера будет 20 секунд на подтверждение.</p>
-                  )}
-                  <button className="primary" disabled={room.trades.length > 0}>
-                    {take
-                      ? isCoin(chosen)
-                        ? "Запросить монеты"
-                        : "Запросить предмет"
-                      : "Передать"}
-                    <ArrowRight />
-                  </button>
-                </form>
-              )}
-            </section>
-          ) : (
-            !nowMaster && (
-              <section>
-                <h2>
-                  <HandCoins />
-                  Действия
-                </h2>
-                <p>
-                  {take
-                    ? "Выберите предмет или монеты, чтобы запросить их у мастера."
-                    : "Выберите вещь в рюкзаке или монеты в кошельке."}
-                </p>
-              </section>
-            )
+                  {action}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    initial && initial === asset ? go("view") : go("catalog")
+                  }
+                >
+                  Назад
+                </button>
+              </div>
+            </form>
           )}
-        </div>
-      </div>
-    </>
+        </>
+      )}
+    </ItemDialog>
+  );
+}
+function confirmTransfer(waived: boolean) {
+  return (
+    !waived ||
+    window.confirm(
+      "Разрешение мастера не передаётся вместе с предметом. У получателя будут действовать его правила экипировки. Передать?",
+    )
   );
 }
 function Loadout({

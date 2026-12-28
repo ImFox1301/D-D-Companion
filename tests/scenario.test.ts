@@ -235,6 +235,27 @@ it("переносит сценарий без игроков, проверяе�
     expect(
       partial.collections.find((p: any) => p.id === pack.id).items[0].name,
     ).toBe("Новая карта");
+    const source = partial.events[1].id;
+    await run(master, "check", { op: "start", id: source, heroId: a.h.id });
+    await run(master, "check", {
+      op: "roll",
+      id: source,
+      heroId: a.h.id,
+      rolls: [1],
+    });
+    await run(master, "check", { op: "finish", id: source });
+    const remaining = await run(master, "exportScenario");
+    expect(remaining.events).toHaveLength(1);
+    expect(remaining.events[0]).toMatchObject({
+      title: "Осада",
+      opening: "none",
+      requires: item,
+    });
+    for (const key of ["after", "outcome", "auto"])
+      expect(remaining.events[0]).not.toHaveProperty(key);
+    expect(remaining.locations[1]).not.toHaveProperty("after");
+    expect(JSON.stringify(remaining)).not.toContain(source);
+    await copy(remaining);
   } finally {
     await app.close();
   }

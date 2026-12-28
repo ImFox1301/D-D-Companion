@@ -144,9 +144,19 @@ function references(
 
 export async function exportScenario(q: Query, r: Row, places: PlaceInfo[]) {
   const rows = await q(
-    "SELECT id,data,created,'check' kind FROM challenges WHERE room=$1 AND data->>'phase'<>'cancelled' UNION ALL SELECT id,data,created,'battle' FROM battles WHERE room=$1 AND data->>'phase'<>'cancelled' ORDER BY created,id",
+    "SELECT id,data,created,'check' kind FROM challenges WHERE room=$1 AND data->>'phase' IN ('draft','active') UNION ALL SELECT id,data,created,'battle' FROM battles WHERE room=$1 AND data->>'phase' IN ('draft','active') ORDER BY created,id",
     [r.id],
   );
+  const included = new Set(rows.map((row) => row.id));
+  function remaining<T extends Row>(copy: T) {
+    if (copy.after && !included.has(copy.after)) {
+      delete copy.after;
+      delete copy.outcome;
+      delete copy.auto;
+      delete copy.either;
+    }
+    return copy;
+  }
   const rank = new Map<string, number>(
     r.event_order.map((id: string, i: number) => [id, i]),
   );
@@ -168,6 +178,8 @@ export async function exportScenario(q: Query, r: Row, places: PlaceInfo[]) {
         opening: data.dynamicOpening ? "outcome" : data.opening,
       });
     else Object.assign(e, pick(data, fields));
+    remaining(e);
+    if (!e.after && e.opening === "outcome") e.opening = "none";
     references(
       e,
       e.title,
@@ -195,7 +207,7 @@ export async function exportScenario(q: Query, r: Row, places: PlaceInfo[]) {
     format,
     version: 1,
     locations: places.map((p) =>
-      pick(p, ["path", "description", "note", "after", "outcome"]),
+      remaining(pick(p, ["path", "description", "note", "after", "outcome"])),
     ),
     events,
     collections,

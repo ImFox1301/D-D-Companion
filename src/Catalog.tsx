@@ -7,7 +7,7 @@ type Option = {
   source?: string;
 };
 const norm = (s: string) => s.toLowerCase().replaceAll("ё", "е").trim();
-export function matches(i: Option, q: string) {
+export function matches(i: Pick<Option, "name" | "source">, q: string) {
   return norm(i.name + " " + (i.source ?? "")).includes(norm(q));
 }
 export function Options({ items }: { items: Option[] }) {
