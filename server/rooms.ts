@@ -1,3 +1,4 @@
+import { exportScenario, importScenario } from "./scenario.js";
 import { locations } from "./places.js";
 import { local } from "../src/rooms.js";
 import { distribute } from "./inheritance.js";
@@ -256,6 +257,20 @@ export async function roomService(
       )[0];
     const me = await seat(uid);
     const showPlaces = await locations(q, r, uid, b, me);
+    if (a === "exportScenario" || a === "importScenario") {
+      check(master, "Только мастер может переносить сценарий", 403);
+      if (a === "exportScenario") return exportScenario(q, r, showPlaces(""));
+      const restored = await importScenario(
+        q,
+        r,
+        uid,
+        b.scenario,
+        economy,
+        checks,
+        battle,
+      );
+      return { id, restored };
+    }
     const getHero = async (player: string, h: string) => {
       check(typeof h === "string" && uuid.test(h), "Выберите персонажа");
       const [row] = await q(

@@ -179,7 +179,7 @@ export function Rooms({
       api<{ sets: Pack[] }>("sets")
         .then((data) => loadPacks(data.sets))
         .catch(report);
-  }, [gm, room?.role]);
+  }, [gm, room?.role, room?.packs?.length]);
   function clearNetworkError() {
     fail((previous) => (previous === "Нет связи с сервером" ? "" : previous));
   }

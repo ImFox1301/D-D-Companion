@@ -1,3 +1,4 @@
+import { ScenarioFiles } from "./ScenarioFiles";
 import { trackDrag, MoveScene } from "./PlaceDrag";
 import { CampaignMap } from "./CampaignMap";
 import { LocationControls, Party, PlaceForm } from "./Places";
@@ -1847,6 +1848,18 @@ export function Checks(props: Props) {
               Новая локация
             </button>
           </div>
+          <ScenarioFiles
+            room={room}
+            refresh={async () => {
+              set("");
+              seed("");
+              select(null);
+              search("");
+              addPlace(false);
+              reveal((n) => n + 1);
+              await props.send("read", {});
+            }}
+          />
           <CampaignMap
             room={room}
             events={pending}

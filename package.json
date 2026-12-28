@@ -8,6 +8,7 @@
     "@fontsource/manrope": "^5.3.2",
     "@fontsource/pt-serif": "^5.3.1",
     "fastify": "^5.12.10",
+    "jsonc-parser": "3.3.1",
     "lucide-react": "^1.96.0",
     "pg": "^8.23.1",
     "qrcode.react": "^4.2.0",

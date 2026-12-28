@@ -33,7 +33,7 @@ function text(s: unknown, max = 70) {
   );
   return s.trim();
 }
-function custom(i: Item, source: string): Item {
+export function custom(i: Item, source: string): Item {
   ensure(i && ["weapon", "armor", "supply"].includes(i.kind));
   const item: Item = {
     id: randomUUID(),
@@ -109,9 +109,7 @@ export async function economyService(
       ensure(
         Array.isArray(b.items) &&
           Array.isArray(b.monsters ?? []) &&
-          b.items.length + (b.monsters?.length ?? 0) > 0 &&
-          b.items.length <= 50 &&
-          (b.monsters?.length ?? 0) <= 50,
+          b.items.length + (b.monsters?.length ?? 0) > 0,
         "Добавьте предметы или монстров, до 50 каждого вида",
       );
       ensure(
@@ -124,6 +122,28 @@ export async function economyService(
             [b.id, uid],
           )
         : [];
+      ensure(
+        b.items.length <= Math.max(50, old?.items.length ?? 0) &&
+          (b.monsters?.length ?? 0) <= Math.max(50, old?.monsters.length ?? 0),
+        "Лимит набора — 50 предметов и 50 монстров",
+      );
+      if (old) {
+        const kinds = new Map(
+          [...old.items, ...old.monsters].map((v) => [
+            v.id,
+            v.kind ?? "monster",
+          ]),
+        );
+        for (const entry of [...b.items, ...(b.monsters ?? [])])
+          ensure(
+            entry &&
+              (!kinds.has(entry.id) ||
+                kinds.get(entry.id) ===
+                  (b.items.includes(entry) ? entry.kind : "monster")),
+            "Тип сохранённого элемента изменить нельзя",
+            409,
+          );
+      }
       const items: Item[] = b.items.map((i: Item) => {
         const item = custom(i, name);
         if (old?.items.some((v: Item) => v.id === i.id)) item.id = i.id;

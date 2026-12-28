@@ -851,6 +851,8 @@ test("Мастер добавляет монстра в набор и подкл
   await capture(page, "monster-editor");
   await button(page, "Сохранить набор").click();
   await expect(page.getByText(/Набор сохранён/)).toBeVisible();
+  await button(page, /Подземелье/).click();
+  await expect(field(page, "kind")).toBeDisabled();
   await page.goto("/#room=" + id);
   await button(page, "Подключить набор").click();
   await expect(page.getByText(/Подземелье · версия/)).toBeVisible();
@@ -1299,4 +1301,59 @@ test("Удалённый герой оставляет добычу одному
     await p.close();
     await q.close();
   }
+});
+test("JSON сценария, подтверждение и понятные ошибки", async ({ page }) => {
+  await register(page);
+  const { id: roomId } = await post<Room>(page, "rooms", {
+    action: "create",
+    name: "Арка",
+    private: false,
+  });
+  await post(page, "rooms", {
+    roomId,
+    action: "battle",
+    op: "save",
+    id: randomUUID(),
+    title: "Охрана",
+    monsters: ["goblin"],
+  });
+  await page.goto("/#room=" + roomId);
+  await button(page, "События").click();
+  const saved = page.waitForEvent("download");
+  await button(page, "Экспорт JSON").click();
+  const path = await (await saved).path();
+  const scenario = JSON.parse(
+    await (await import("node:fs/promises")).readFile(path, "utf8"),
+  );
+  expect(scenario.events[0].title).toBe("Охрана");
+  const upload = async (data: string) => {
+    const pick = page.waitForEvent("filechooser");
+    await button(page, "Импорт JSON").click();
+    await (
+      await pick
+    ).setFiles({
+      name: "test.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(data),
+    });
+  };
+  const panel = page.locator(".scenarioFiles");
+  await upload('{\n"events": ]}');
+  await expect(panel).toContainText("строка 2");
+  page.once("dialog", (d) => d.accept());
+  scenario.events[0].monsters = ["bad"];
+  await upload(JSON.stringify(scenario));
+  await expect(panel).toContainText("events[0] «Охрана».monsters[0]");
+  scenario.events[0].monsters = ["goblin"];
+  scenario.events[0].title = "Стража моста";
+  page.once("dialog", (d) => d.dismiss());
+  await upload(JSON.stringify(scenario));
+  await expect(page.getByText("Охрана", { exact: true }).first()).toBeVisible();
+  page.once("dialog", (d) => d.accept());
+  await upload(JSON.stringify(scenario));
+  await expect(panel).toContainText("Сценарий загружен");
+  await expect(
+    page.getByText("Стража моста", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText("Охрана", { exact: true })).toHaveCount(0);
 });

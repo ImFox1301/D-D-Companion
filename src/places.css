@@ -411,3 +411,17 @@
   user-select: none;
   -webkit-user-select: none;
 }
+.scenarioFiles {
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scenarioFiles input[hidden] {
+  display: none;
+}
+.scenarioFiles [role="alert"] {
+  color: #ffb4a9;
+}
+.scenarioFiles [role="status"] {
+  color: #86eace;
+}

@@ -98,6 +98,13 @@ export function Packs({ packs, update }: Props) {
     })),
   ];
   const selected = list.find((v) => v.index === index);
+  const fixedType =
+    !!selected &&
+    packs.some(
+      (p) =>
+        p.id === draft.id &&
+        [...p.items, ...(p.monsters ?? [])].some((x) => x.id === selected.id),
+    );
   const found = list.filter((i) => matches(i, query));
   const dropMonster = () => {
     const left = monsters.filter((m) => m !== monster);
@@ -116,6 +123,7 @@ export function Packs({ packs, update }: Props) {
     }
   };
   const typeChange = (kind: string) => {
+    if (fixedType) return;
     const v = item ?? monster;
     if (!v) return;
     const saved = alternate.current.get(v.id);
@@ -272,6 +280,12 @@ export function Packs({ packs, update }: Props) {
               Тип
               <select
                 name="kind"
+                disabled={fixedType}
+                title={
+                  fixedType
+                    ? "Тип сохранённого элемента изменить нельзя"
+                    : undefined
+                }
                 value={selected.kind}
                 onChange={(e) => typeChange(e.target.value)}
               >

@@ -430,7 +430,13 @@ export async function accounts(
             ? ["GET", "POST"]
             : "POST",
       bodyLimit:
-        path === "sets" ? 3200000 : path === "character" ? 190000 : 32768,
+        path === "rooms"
+          ? 16 * 1024 * 1024
+          : path === "sets"
+            ? 3200000
+            : path === "character"
+              ? 190000
+              : 32768,
       handler: async (req, reply) => {
         reply.header("Cache-Control", "no-store");
         if (req.method === "POST")

@@ -39,6 +39,7 @@ const monsters: Monster[] = JSON.parse(
   readFileSync(new URL("../public/bestiary.json", import.meta.url), "utf8"),
 );
 const library = new Map(monsters.map((m) => [m.id, m]));
+export const baseMonster = (id: string) => library.has(id);
 type Undo = {
   hp: number;
   items: { item: string; event?: string; original?: boolean }[];
