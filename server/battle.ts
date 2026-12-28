@@ -1,3 +1,4 @@
+import { local, locationKey } from "../src/rooms.js";
 import { testBonus } from "../src/skills.js";
 import { clearTurn, d20 as savingDie, usePower } from "./monsterActions.js";
 import {
@@ -73,7 +74,12 @@ function check(
 }
 export async function battleService(
   q: Query,
-  log: (room: string, msg: string) => Promise<void>,
+  log: (
+    room: string,
+    text: string,
+    key?: string,
+    place?: string,
+  ) => Promise<void>,
 ) {
   await q(
     "CREATE TABLE IF NOT EXISTS battles(id uuid PRIMARY KEY,room uuid REFERENCES rooms(id),data jsonb NOT NULL,created timestamptz DEFAULT clock_timestamp())",
@@ -284,7 +290,12 @@ export async function battleService(
       owner();
       check(b.phase === "active", "Бой не идёт", 409);
       const label = await undoStep(q, room, b);
-      await log(room, "Отменено · " + label);
+      await log(
+        room,
+        "Отменено · " + label,
+        undefined,
+        locationKey(b.location),
+      );
       return [];
     }
     if (op === "announce" || (op === "withdraw" && b.phase === "draft")) {
@@ -314,6 +325,8 @@ export async function battleService(
         room,
         (b.announced ? "Открыто событие · " : "Возвращено в планы · ") +
           b.title,
+        undefined,
+        locationKey(b.location),
       );
       return [];
     }
@@ -420,6 +433,7 @@ export async function battleService(
       for (const m of members) {
         const h = m.character;
         if (
+          !local(m, b) ||
           !m.active ||
           m.dead ||
           !m.hp ||
@@ -558,7 +572,12 @@ export async function battleService(
       }
       if (op === "delete") {
         await q("DELETE FROM battles WHERE room=$1 AND id=$2", [room, id]);
-        await log(room, "Удалён бой · " + b.title);
+        await log(
+          room,
+          "Удалён бой · " + b.title,
+          undefined,
+          locationKey(b.location),
+        );
         return [];
       }
       if (op === "reset") {
@@ -586,7 +605,12 @@ export async function battleService(
           room,
           id,
         ]);
-        await log(room, "Бой возвращён в планы · " + b.title);
+        await log(
+          room,
+          "Бой возвращён в планы · " + b.title,
+          undefined,
+          locationKey(b.location),
+        );
         return [];
       }
       b.phase = "cancelled";
@@ -1310,7 +1334,8 @@ export async function battleService(
       room,
       id,
     ]);
-    if (b.fighters.length) await log(room, note);
+    if (b.fighters.length)
+      await log(room, note, undefined, locationKey(b.location));
     return [];
   };
 }

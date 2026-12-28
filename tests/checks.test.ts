@@ -1,3 +1,4 @@
+import { locations } from "../server/places";
 import { abilities, charges } from "../src/monsterActions";
 import { spellbook } from "../src/magic";
 import { sheet } from "../src/rules";
@@ -10,6 +11,28 @@ import { earned } from "../src/checks";
 import { createApp } from "../server/app";
 import { initial, mod } from "../src/rules";
 import { randomUUID } from "node:crypto";
+it("при переносе кампании открывает текущую ветку и скрывает планы", async () => {
+  let spawn: unknown;
+  const show = await locations(
+    async (sql, args) => {
+      if (sql.startsWith("SELECT"))
+        return [
+          { path: "Дом › Подвал", phase: "active" },
+          { path: "Город", phase: "draft" },
+          { path: "дом › Подвал", phase: "done" },
+        ];
+      if (sql.startsWith("UPDATE vitality")) spawn = args?.[1];
+      return [];
+    },
+    { id: "room", master: "gm" },
+    "player",
+    { action: "read" },
+    null,
+  );
+  expect(spawn).toBe("Дом › Подвал");
+  expect(show("").map((p) => p.path)).toEqual(["Дом"]);
+  expect(show("Дом").map((p) => p.path)).toEqual(["Дом", "Дом › Подвал"]);
+});
 it("учитывает каждую группу костей и фиксированный бонус единожды", () => {
   expect(rolled("2к6 + 1d4 + 4", [7, 3])).toBe(14);
   expect(rolled("к20-2", [5])).toBe(3);
@@ -896,6 +919,66 @@ it("проверяет цепочки событий, ход боя, откат 
     };
     const act = (id: string, op: string, data = {}, status = 200) =>
       run(master, "check", { op, id, ...data }, status);
+    const moveAll = (path: string) =>
+      run(master, "place", { op: "move", userId: "*", path });
+    const house = "Дом",
+      basement = "Дом › Подвал",
+      secret = basement + " › Тайник";
+    const inspect = randomUUID();
+    await act(inspect, "save", {
+      note: "Секрет ведущего",
+      spec: {
+        ...spec,
+        title: "Поиск кладки",
+        location: basement,
+        success: { text: "", hp: 0, items: [] },
+      },
+    });
+    await run(master, "place", {
+      op: "save",
+      path: basement,
+      description: "Тёмный подвал",
+      note: "Только ведущему",
+    });
+    await run(master, "place", {
+      op: "save",
+      path: secret,
+      after: inspect,
+      outcome: "success",
+    });
+    const walk = (path: string, status = 200) =>
+      run(a, "place", { op: "move", path }, status);
+    const toggle = (path: string, active: boolean, status = 200) =>
+      run(master, "place", { op: "toggle", path, active }, status);
+    await walk(house, 403);
+    await toggle(basement, true, 400);
+    await toggle(house, true);
+    await walk(basement, 403);
+    await walk(house);
+    await walk(basement);
+    await walk(secret, 403);
+    const started = await act(inspect, "start");
+    expect(started.eventNotes[inspect]).toBe("Секрет ведущего");
+    expect(started.challenges[0].participants).toHaveLength(1);
+    const view = JSON.stringify(await run(a, "read"));
+    expect(view).toContain("Тёмный подвал");
+    for (const word of ["Только ведущему", "Секрет ведущего", "Тайник"])
+      expect(view).not.toContain(word);
+    expect(JSON.stringify(await run(b, "read"))).not.toContain("Поиск кладки");
+    await run(b, "check", { op: "rollSelf", id: inspect, heroId: b.h.id }, 403);
+    await act(inspect, "roll", { heroId: a.h.id, rolls: [20] });
+    await act(inspect, "finish");
+    await walk(secret);
+    await run(master, "place", { op: "save", path: "Двор" });
+    await toggle("Двор", true);
+    expect(
+      (await toggle(house, false)).members.find((m: any) => m.userId === a.uid)
+        .place,
+    ).toBe("Двор");
+    expect(
+      (await toggle("Двор", false)).members.every((m: any) => !m.place),
+    ).toBe(true);
+    await act(inspect, "cancel");
     const mixed = randomUUID();
     const tier = (item: string, threshold: number) => ({
       item,
@@ -984,8 +1067,10 @@ it("проверяет цепочки событий, ход боя, откат 
     await act(path, "finish", { choice: "Иное" }, 400);
     await act(path, "finish", { choice: "В город" });
     await act(forest, "start", {}, 409);
+    await moveAll("Город");
     await act(city, "start");
     await act(city, "cancel");
+    await moveAll("");
     const parallel = randomUUID(),
       trigger = randomUUID(),
       ambush = randomUUID();
@@ -1093,6 +1178,7 @@ it("проверяет цепочки событий, ход боя, откат 
       after: first,
     });
     expect((await run(a, "read")).battles).toHaveLength(0);
+    await moveAll("Поле");
     let battle: Battle = (
       await run(master, "battle", { op: "start", id, revision: 0, exclude: [] })
     ).battles[0];
@@ -1287,6 +1373,7 @@ it("проверяет цепочки событий, ход боя, откат 
     await step("death", { roll: 1 });
     expect(battle.fighters.find((f) => f.id === a.h.id)?.failure).toBe(2);
     await step("cancel");
+    await moveAll("");
     expect(await slots()).toBe(2);
     const econ = (who: typeof b, op: string, status = 200) =>
       run(

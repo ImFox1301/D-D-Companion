@@ -189,6 +189,7 @@ test("Локации объединяют бои и проверки, поряд
       options: ["Показать письмо", "Скрыться"],
     });
     await make("Загадочный спутник", "");
+    await cmd("place", { op: "move", userId: "*", path: "Лес" });
     await Promise.all([player, master].map((p) => p.goto("/#room=" + roomId)));
     await button(master, "События").click();
     const forest = master.locator('[data-place="лес"]');
@@ -245,6 +246,71 @@ test("Локации объединяют бои и проверки, поряд
   }
 });
 
+test("Вложенные локации, переходы и личные заметки", async ({
+  page: master,
+  browser,
+}) => {
+  const player = await browser.newPage();
+  try {
+    await register(master);
+    const { id } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Дом у реки",
+      private: false,
+    });
+    await join(player, id, "Эрик");
+    await Promise.all([player, master].map((p) => p.goto("/#room=" + id)));
+    await button(master, /Эрик Северный/).click();
+    await master
+      .locator(".details")
+      .getByRole("button", { name: "Инвентарь" })
+      .click();
+    await expect(field(master, "asset")).toBeVisible();
+    await button(master, "События").click();
+    const panel = master.locator(".mapPanel");
+    await panel.locator("summary").click();
+    await button(master, "Новая локация").click();
+    await panel.getByLabel("Название локации").fill("Дом");
+    await panel.getByLabel("Комментарий мастера").fill("Тайный план");
+    await button(master, "Сохранить локацию").click();
+    await button(master, "Добавить подлокацию · Дом").click();
+    await panel.getByLabel("Название локации").fill("Подвал");
+    await panel.getByLabel("Описание для игроков").fill("Здесь темно");
+    await button(master, "Сохранить локацию").click();
+    await panel.getByRole("button", { name: "Активировать" }).click();
+    await button(player, "Дом").click();
+    await expect(player.locator(".mapPanel")).not.toContainText("Тайный план");
+    await button(player, "Подвал").click();
+    await expect(player.locator(".mapPanel")).toContainText("Здесь темно");
+    await field(master, "title").fill("Ищем тайник");
+    await master.getByPlaceholder("Вне локации").fill("Дом › Подвал");
+    await master
+      .locator(".eventEditor")
+      .getByLabel("Комментарий мастера")
+      .fill("Ключ в стене");
+    await button(master, "Сохранить черновик").click();
+    await button(master, "Настроить условия").click();
+    await expect(
+      master.locator(".scene").getByLabel("Завершённое событие"),
+    ).toBeVisible();
+    await master
+      .locator(".scene")
+      .getByRole("button", { name: "Закрыть" })
+      .click();
+    await master
+      .locator(".scene")
+      .getByRole("button", { name: "Начать", exact: true })
+      .click();
+    await expect(player.getByText(/Ищем тайник/).first()).toBeVisible();
+    await expect(player.locator("body")).not.toContainText("Ключ в стене");
+    await button(player, "Дом").click();
+    await expect(player.getByText(/Ищем тайник/)).toHaveCount(0);
+    await button(master, "Активна · отключить").click();
+    await expect(player.locator(".mapPanel")).toHaveCount(0);
+  } finally {
+    await player.close();
+  }
+});
 test("Зелье восстанавливает здоровье, а снятие щита меняет класс доспеха", async ({
   page: master,
   browser,
@@ -588,6 +654,20 @@ test("Решение за столом открывает битву в горо
     await join(player, id, "Эрик", "wizard");
     await Promise.all([player, master].map((p) => p.goto("/#room=" + id)));
     await button(master, "События").click();
+    await post(master, "rooms", {
+      roomId: id,
+      action: "place",
+      op: "save",
+      path: "Город",
+    });
+    await post(master, "rooms", {
+      roomId: id,
+      action: "place",
+      op: "move",
+      userId: "*",
+      path: "Город",
+    });
+    await master.getByPlaceholder("Вне локации").fill("Город");
     await field(master, "title").fill("Дым над деревьями");
     await field(master, "mode").selectOption("story");
     await master.getByLabel(/Варианты решения/).fill("В город\nВ лес");
@@ -607,7 +687,7 @@ test("Решение за столом открывает битву в горо
     await master.getByText("Условия запуска", { exact: true }).click();
     await master
       .getByLabel("Завершённое событие")
-      .selectOption({ label: "Дым над деревьями" });
+      .selectOption({ label: "Город · Дым над деревьями" });
     await master.getByLabel("Исход события").selectOption({ label: "В город" });
     await master.getByLabel(/Начать бой автоматически/).check();
     await button(master, "Сохранить бой").click();

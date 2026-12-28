@@ -1,3 +1,4 @@
+import { local } from "./rooms";
 import { ItemSelect } from "./Catalog";
 import type { Gate } from "./checks";
 import type { Room } from "./rooms";
@@ -9,6 +10,7 @@ export function Gates({
   auto,
   toggle,
   battle,
+  expanded,
   children,
   label = "Условия запуска",
 }: {
@@ -19,6 +21,7 @@ export function Gates({
   auto?: boolean;
   toggle: (checked: boolean) => void;
   battle?: boolean;
+  expanded?: boolean;
   children?: React.ReactNode;
   label?: string;
 }) {
@@ -27,7 +30,7 @@ export function Gates({
   );
   const source = room.challenges.find((c) => c.id === value.after);
   return (
-    <details className="gates">
+    <details className="gates" open={expanded}>
       <summary>
         {label}
         {value.after || value.requires ? " · заданы" : ""}
@@ -133,7 +136,11 @@ export function unmet(room: Room, value: Gate) {
   if (
     value.requires &&
     !room.members.some(
-      (m) => m.active && !m.dead && m.bag.items[value.requires!] > 0,
+      (m) =>
+        local(m, value) &&
+        m.active &&
+        !m.dead &&
+        m.bag.items[value.requires!] > 0,
     )
   )
     missing.push(
@@ -167,8 +174,28 @@ export function Location({
         list="locations"
         placeholder="Вне локации"
         value={value ?? ""}
-        maxLength={80}
+        maxLength={512}
         onChange={(e) => change(e.target.value)}
+      />
+    </label>
+  );
+}
+export function MasterNote({
+  value,
+  change,
+}: {
+  value: string;
+  change: (v: string) => void;
+}) {
+  return (
+    <label>
+      Комментарий мастера · только для вас
+      <textarea
+        maxLength={4000}
+        rows={3}
+        value={value}
+        onChange={(e) => change(e.target.value)}
+        placeholder="Заметки к сцене"
       />
     </label>
   );

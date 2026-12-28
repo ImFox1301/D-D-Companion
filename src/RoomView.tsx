@@ -1,3 +1,4 @@
+import { Places } from "./Places";
 import { LegacyTraining } from "./Training";
 import { CharacterActions } from "./CharacterActions";
 import { BattleClock, useOutcomes } from "./OutcomeEffect";
@@ -845,6 +846,10 @@ export function Rooms({
                   </section>
                 )}
                 {outcomes.effect}
+                {(page === "checks" ||
+                  (page === "overview" && !focusedBag)) && (
+                  <Places room={room} uid={user.id} send={send} />
+                )}
                 <LootToast room={room} uid={user.id} />
                 {page !== "checks" &&
                   room.battles
@@ -950,7 +955,7 @@ export function Rooms({
                           {master && (
                             <>
                               <div className="row">
-                                {page === "party" && (
+                                {(page === "party" || page === "overview") && (
                                   <button
                                     onClick={() => openBag(member.character.id)}
                                   >

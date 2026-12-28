@@ -1,0 +1,226 @@
+import type { Query } from "./accounts.js";
+import {
+  adjacent,
+  locationKey,
+  parentOf,
+  separator,
+  type PlaceInfo,
+} from "../src/rooms.js";
+import { gates } from "./gates.js";
+
+function ensure(
+  ok: unknown,
+  msg = "Проверьте локацию",
+  status = 400,
+): asserts ok {
+  if (!ok) throw Object.assign(Error(msg), { statusCode: status });
+}
+function field(value: unknown, max = 4000) {
+  ensure(
+    typeof value === "string" && value.length <= max,
+    "Проверьте длину текста",
+  );
+  return value.trim();
+}
+export async function locations(
+  q: Query,
+  r: any,
+  uid: string,
+  cmd: any,
+  me: any,
+) {
+  const id = r.id,
+    master = r.master === uid;
+  const places: PlaceInfo[] = r.places ?? [];
+  const index = new Map(places.map((p) => [locationKey(p.path), p]));
+  const find = (path: string) => index.get(locationKey(path));
+  let dirty = !r.places;
+  function add(path: string, active: boolean) {
+    let prefix = "";
+    for (const name of path.split(separator)) {
+      ensure(
+        name.trim() && name.length <= 80,
+        "Название локации должно содержать от 1 до 80 символов. Лимит — 500 локаций",
+      );
+      const next: string = prefix
+        ? prefix + separator + name.trim()
+        : name.trim();
+      const known = find(next);
+      prefix = known?.path ?? next;
+      if (!known) {
+        ensure(active || places.length < 500, "Лимит — 500 локаций");
+        const entry = {
+          path: prefix,
+          active: find(prefix.split(separator)[0])?.active ?? active,
+        };
+        places.push(entry);
+        index.set(locationKey(prefix), entry);
+        dirty = true;
+      }
+    }
+    return prefix;
+  }
+  if (!r.places) {
+    const old = await q(
+      "SELECT data->>'location' path,data->>'phase' phase FROM challenges WHERE room=$1 UNION SELECT data->>'location',data->>'phase' FROM battles WHERE room=$1",
+      [id],
+    );
+    for (const row of old) if (row.path) add(row.path, true);
+    const activeRoots = new Set(
+      old
+        .filter((x) => x.phase === "active" && x.path)
+        .map((x) => find(x.path)?.path.split(separator)[0]),
+    );
+    for (const p of places)
+      p.active = activeRoots.has(p.path.split(separator)[0]);
+    const live = old.find((x) => x.path && x.phase === "active");
+    if (live)
+      await q("UPDATE vitality SET place=$2 WHERE room=$1", [
+        id,
+        find(live.path)?.path,
+      ]);
+  }
+  const spec =
+    cmd.action === "check" && cmd.op === "save"
+      ? cmd.spec
+      : cmd.action === "battle" && ["save", "edit"].includes(cmd.op)
+        ? cmd
+        : null;
+  if (master && spec) {
+    if (spec.location)
+      spec.location = field(spec.location, 512)
+        ? add(field(spec.location, 512), false)
+        : "";
+    if (cmd.note !== undefined) {
+      const note = field(cmd.note);
+      await q(
+        "UPDATE rooms SET event_notes=jsonb_set(event_notes,ARRAY[$2::text],to_jsonb($3::text)) WHERE id=$1",
+        [id, cmd.id, note],
+      );
+      r.event_notes = { ...r.event_notes, [cmd.id]: note };
+    }
+  }
+  if (master && ["battle", "check"].includes(cmd.action) && cmd.op === "delete")
+    await q("UPDATE rooms SET event_notes=event_notes-$2::text WHERE id=$1", [
+      id,
+      cmd.id,
+    ]);
+  const gate =
+    places.some((p) => p.after) || (cmd.action === "place" && cmd.after)
+      ? await gates(q, id, [], [])
+      : null;
+  function accessible(p: PlaceInfo): boolean {
+    const parent = find(parentOf(p.path));
+    return (
+      p.active &&
+      (!p.after || !!gate?.ready(p)) &&
+      (!parent || accessible(parent))
+    );
+  }
+  async function toggle(root: PlaceInfo, active: boolean) {
+    ensure(!parentOf(root.path), "Меняйте активность верхней локации");
+    const paths = places
+      .filter((p) => p.path.split(separator)[0] === root.path)
+      .map((p) => {
+        p.active = active;
+        return p.path;
+      });
+    if (!active)
+      await q(
+        "UPDATE vitality SET place=$3 WHERE room=$1 AND place=ANY($2::text[])",
+        [
+          id,
+          paths,
+          places.find((p) => p.active && !parentOf(p.path))?.path ?? "",
+        ],
+      );
+    dirty = true;
+  }
+  if (cmd.action === "place") {
+    const path = field(cmd.path, 512);
+    const target = find(path);
+    if (cmd.op === "move") {
+      ensure(!path || target);
+      if (!master) {
+        ensure(
+          me?.active &&
+            me.state === "joined" &&
+            (!cmd.userId || cmd.userId === uid),
+          "Нет доступа",
+          403,
+        );
+        const [v] = await q(
+          "SELECT place FROM vitality WHERE room=$1 AND hero=$2",
+          [id, me.hero],
+        );
+        ensure(
+          v &&
+            adjacent(v.place, path) &&
+            (!target || accessible(target) || parentOf(v.place) === path),
+          "Нет прохода в эту локацию",
+          403,
+        );
+        ensure(
+          !(
+            await q(
+              "SELECT 1 FROM battles WHERE room=$1 AND data->>'phase'='active' AND data->'fighters' @> $2::jsonb AND COALESCE(data->>'location','')=$3",
+              [id, JSON.stringify([{ user: uid }]), v.place],
+            )
+          ).length,
+          "Дождитесь окончания боя",
+          409,
+        );
+      } else if (target && !target.active)
+        await toggle(find(target.path.split(separator)[0])!, true);
+      const rows = await q(
+        "UPDATE vitality v SET place=$3 FROM seats s WHERE v.room=$1 AND s.room=v.room AND s.hero=v.hero AND s.state='joined' AND ($2='*' OR s.player::text=$2) RETURNING v.hero",
+        [id, master ? cmd.userId : uid, target?.path ?? ""],
+      );
+      ensure(rows.length, "Участник не найден");
+    } else {
+      ensure(master, "Только для мастера", 403);
+      if (cmd.op === "save") {
+        ensure(path && (!cmd.create || !target), "Укажите уникальное название");
+        ensure(
+          target || !parentOf(path) || find(parentOf(path)),
+          "Родитель не найден",
+        );
+        const place = target ?? find(add(path, false))!;
+        place.description = field(cmd.description ?? "");
+        place.note = field(cmd.note ?? "");
+        const condition =
+          parentOf(path) && cmd.after
+            ? gate!.clean({ after: cmd.after, outcome: cmd.outcome }, "")
+            : {};
+        place.after = condition.after;
+        place.outcome = condition.outcome;
+        dirty = true;
+      } else {
+        ensure(
+          cmd.op === "toggle" && target && typeof cmd.active === "boolean",
+        );
+        await toggle(target, cmd.active);
+      }
+    }
+  }
+  if (dirty)
+    await q("UPDATE rooms SET places=$2 WHERE id=$1", [
+      id,
+      JSON.stringify(places),
+    ]);
+  return (current: string) =>
+    master
+      ? places
+      : places
+          .filter(
+            (p) =>
+              p.path === current ||
+              parentOf(current) === p.path ||
+              (adjacent(current, p.path) && accessible(p)),
+          )
+          .map(({ path, active, description }) => ({
+            path,
+            active,
+            description,
+          }));
+}

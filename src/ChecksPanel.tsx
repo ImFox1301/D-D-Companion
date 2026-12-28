@@ -1,3 +1,5 @@
+import { MasterNote } from "./Gates";
+import { local } from "./rooms";
 import { skills, skillIds, testLabel, threats, type Skill } from "./skills";
 import { explain } from "./checks";
 import { Rewards } from "./Rewards";
@@ -80,10 +82,17 @@ function Editor({
   room,
   send,
   draft,
+  quick,
   place,
   close,
-}: Props & { draft?: Challenge; place?: string; close: () => void }) {
+}: Props & {
+  draft?: Challenge;
+  quick?: boolean;
+  place?: string;
+  close: () => void;
+}) {
   const [id] = useState(() => draft?.id ?? crypto.randomUUID());
+  const [note, setNote] = useState(room.eventNotes?.[id] ?? "");
   const [legacyGroup, setLegacyGroup] = useState(
     draft?.tool && draft.requires !== draft.tool ? draft.requires : undefined,
   );
@@ -151,6 +160,7 @@ function Editor({
         send={send}
         close={close}
         initial={s}
+        initialNote={note}
         switchMode={(mode) => {
           patch({ mode });
           chooseBattle(false);
@@ -159,10 +169,12 @@ function Editor({
     );
   return (
     <section>
-      <h2>
-        <Dices />
-        {draft ? "Черновик" : "Новое событие"}
-      </h2>
+      {!quick && (
+        <h2>
+          <Dices />
+          {draft ? "Черновик" : "Новое событие"}
+        </h2>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -170,6 +182,8 @@ function Editor({
             "check",
             {
               op: "save",
+              note,
+              revision: draft?.revision,
               id,
               spec:
                 legacyGroup && s.requires
@@ -180,53 +194,65 @@ function Editor({
           );
         }}
       >
-        <label>
-          Тип события
-          <select
-            name="mode"
-            value={s.mode}
-            onChange={(e) =>
-              e.target.value === "battle"
-                ? chooseBattle(true)
-                : patch({ mode: e.target.value as Spec["mode"] })
-            }
-          >
-            {!draft && <option value="battle">Бой</option>}
-            {Object.entries(modes)
-              .filter(([v]) => v !== "individual" && v !== "group")
-              .map(([v, n]) => (
-                <option key={v} value={v}>
-                  {n}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          Название
-          <input
-            name="title"
-            value={s.title}
-            onChange={(e) => patch({ title: e.target.value })}
-            required
-            maxLength={100}
-            placeholder="Обыск лаборатории"
-          />
-        </label>
-        <Location
-          value={s.location}
-          change={(location) => patch({ location })}
-        />
+        {!quick && (
+          <>
+            <label>
+              Тип события
+              <select
+                name="mode"
+                value={s.mode}
+                onChange={(e) =>
+                  e.target.value === "battle"
+                    ? chooseBattle(true)
+                    : patch({ mode: e.target.value as Spec["mode"] })
+                }
+              >
+                {!draft && <option value="battle">Бой</option>}
+                {Object.entries(modes)
+                  .filter(([v]) => v !== "individual" && v !== "group")
+                  .map(([v, n]) => (
+                    <option key={v} value={v}>
+                      {n}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Название
+              <input
+                name="title"
+                value={s.title}
+                onChange={(e) => patch({ title: e.target.value })}
+                required
+                maxLength={100}
+                placeholder="Обыск лаборатории"
+              />
+            </label>
+            <Location
+              value={s.location}
+              change={(location) => patch({ location })}
+            />
 
-        <label>
-          Описание и последствия
-          <textarea
-            rows={2}
-            maxLength={1000}
-            value={s.description}
-            onChange={(e) => patch({ description: e.target.value })}
-          />
-        </label>
+            <label>
+              Описание и последствия
+              <textarea
+                rows={2}
+                maxLength={1000}
+                value={s.description}
+                onChange={(e) => patch({ description: e.target.value })}
+              />
+            </label>
+            <MasterNote
+              value={note}
+              change={(v) => {
+                mark(true);
+                setNote(v);
+              }}
+            />
+          </>
+        )}
         <Gates
+          expanded={quick}
           auto={s.auto}
           toggle={(auto) => patch({ auto })}
           room={room}
@@ -306,312 +332,337 @@ function Editor({
           )}
         </Gates>
 
-        {s.mode === "story" ? (
-          <label>
-            Варианты решения · по одному в строке
-            <textarea
-              rows={4}
-              required
-              placeholder={"Остаться в лесу\nИдти в город"}
-              value={s.options?.join("\n") ?? ""}
-              onChange={(e) => patch({ options: e.target.value.split("\n") })}
-            />
-          </label>
-        ) : (
+        {!quick && (
           <>
-            <label>
-              Вид проверки
-              <select
-                name="testType"
-                value={
-                  s.save
-                    ? "save"
-                    : s.skill === "tools"
-                      ? "tools"
-                      : s.skill
-                        ? "skill"
-                        : "ability"
-                }
-                onChange={(e) => {
-                  const kind = e.target.value;
-                  const id =
-                    kind === "skill"
-                      ? (skillIds.find((k) => skills[k][1] === s.stat) ??
-                        "perception")
-                      : undefined;
-                  patch({
-                    save: kind === "save",
-                    threat: undefined,
-                    skill: kind === "tools" ? "tools" : id,
-                    stat: id ? skills[id][1] : kind === "tools" ? 1 : s.stat,
-                    stonework: false,
-                    stealth: false,
-                  });
-                }}
-              >
-                <option value="ability">Характеристика</option>
-                <option value="skill">Навык</option>
-                <option value="save">Спасбросок</option>
-                <option value="tools">Воровские инструменты</option>
-              </select>
-            </label>
-            {s.save && (
+            {s.mode === "story" ? (
               <label>
-                Против чего спасбросок
-                <select
-                  name="threat"
-                  value={s.threat ?? ""}
+                Варианты решения · по одному в строке
+                <textarea
+                  rows={4}
+                  required
+                  placeholder={"Остаться в лесу\nИдти в город"}
+                  value={s.options?.join("\n") ?? ""}
                   onChange={(e) =>
-                    patch({
-                      threat: (e.target.value || undefined) as Spec["threat"],
-                    })
+                    patch({ options: e.target.value.split("\n") })
                   }
-                >
-                  <option value="">Обычный спасбросок</option>
-                  {Object.entries(threats).map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                {s.threat && (
-                  <small>
-                    Преимущества от расы и противоядия учитываются для каждого
-                    героя отдельно.
-                  </small>
-                )}
-              </label>
-            )}
-            {s.skill === "tools" && (
-              <p>
-                Владение инструментами учитывается в броске. Если нужен сам
-                предмет, выберите его в условиях запуска.
-              </p>
-            )}
-            {s.skill === "history" && (
-              <label className="pack-check">
-                <input
-                  type="checkbox"
-                  checked={!!s.stonework}
-                  onChange={(e) => patch({ stonework: e.target.checked })}
                 />
-                Происхождение каменной кладки · знание камня дварфов
               </label>
-            )}
-            <div className="pair">
-              {s.skill && s.skill !== "tools" ? (
+            ) : (
+              <>
                 <label>
-                  Навык
+                  Вид проверки
                   <select
-                    name="skill"
-                    value={s.skill}
+                    name="testType"
+                    value={
+                      s.save
+                        ? "save"
+                        : s.skill === "tools"
+                          ? "tools"
+                          : s.skill
+                            ? "skill"
+                            : "ability"
+                    }
                     onChange={(e) => {
-                      const skill = e.target.value as Skill;
+                      const kind = e.target.value;
+                      const id =
+                        kind === "skill"
+                          ? (skillIds.find((k) => skills[k][1] === s.stat) ??
+                            "perception")
+                          : undefined;
                       patch({
-                        skill,
-                        stat: skills[skill][1],
+                        save: kind === "save",
+                        threat: undefined,
+                        skill: kind === "tools" ? "tools" : id,
+                        stat: id
+                          ? skills[id][1]
+                          : kind === "tools"
+                            ? 1
+                            : s.stat,
                         stonework: false,
+                        stealth: false,
                       });
                     }}
                   >
-                    {stats.map((name, i) => {
-                      const ids = skillIds.filter((id) => skills[id][1] === i);
-                      return ids.length ? (
-                        <optgroup key={i} label={name}>
-                          {ids.map((id) => (
-                            <option value={id} key={id}>
-                              {skills[id][0]} · {name.slice(0, 3)}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ) : null;
-                    })}
+                    <option value="ability">Характеристика</option>
+                    <option value="skill">Навык</option>
+                    <option value="save">Спасбросок</option>
+                    <option value="tools">Воровские инструменты</option>
                   </select>
                 </label>
-              ) : (
-                <label>
-                  Характеристика
-                  <select
-                    name="stat"
-                    value={s.stat}
-                    onChange={(e) => patch({ stat: Number(e.target.value) })}
-                  >
-                    {stats.map((name, i) => (
-                      <option key={name} value={i}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label>
-                Сложность
-                <input
-                  type="number"
-                  min={-999}
-                  max={999}
-                  name="dc"
-                  placeholder="Необязательно"
-                  value={s.dc ?? ""}
-                  onChange={(e) =>
-                    patch({
-                      dc: e.target.value ? Number(e.target.value) : null,
-                    })
-                  }
-                />
-              </label>
-            </div>
-            <label>
-              Формула броска
-              <input
-                name="formula"
-                value={s.formula}
-                onChange={(e) => patch({ formula: e.target.value })}
-              />
-            </label>
-            <label className="pack-check">
-              <input
-                type="checkbox"
-                checked={!!s.advantage}
-                onChange={(e) =>
-                  patch({ advantage: e.target.checked, disadvantage: false })
-                }
-              />
-              С преимуществом · лучший из двух бросков
-            </label>
-            <label className="pack-check">
-              <input
-                type="checkbox"
-                checked={!!s.disadvantage}
-                onChange={(e) =>
-                  patch({ disadvantage: e.target.checked, advantage: false })
-                }
-              />
-              С помехой · худший из двух бросков
-            </label>
-            {!s.save && !s.skill && s.stat === 1 && (
-              <label className="pack-check">
-                <input
-                  type="checkbox"
-                  checked={!!s.stealth}
-                  onChange={(e) => patch({ stealth: e.target.checked })}
-                />
-                Скрытность · учитывать шум доспехов
-              </label>
-            )}
-            <p>
-              {dice(s.formula)
-                ? s.skill === "stealth"
-                  ? "Помеха от шумного доспеха учитывается автоматически."
-                  : s.skill || s.save
-                    ? "Применятся модификатор характеристики и бонус за владение, если он есть."
-                    : "К результату добавится модификатор героя."
-                : "Пример формулы — 2к6+1к4+4"}
-            </p>
-            <div className="row">
-              {[false, true].map((v) => (
-                <button
-                  type="button"
-                  key={String(v)}
-                  aria-pressed={s.private === v}
-                  onClick={() => patch({ private: v })}
-                >
-                  {v ? "Частная" : "Общая"}
-                </button>
-              ))}
-            </div>
-            {s.private ? (
-              <p>
-                {s.requires
-                  ? "Героя можно назначить после запуска, когда у него появится нужный предмет."
-                  : "Перед запуском выберите одного героя по решению за столом."}
-                Остальные увидят проверку.
-              </p>
-            ) : (
-              <p>
-                Все активные герои на момент запуска. Для сюжетных условий
-                достаточно успеха половины участников.
-              </p>
-            )}
-
-            {!!draft?.tiers.length && (
-              <p>
-                После сохранения общие находки будут выдаваться каждому герою по
-                его результату. Проверьте сложность и списки предметов в обоих
-                исходах.
-              </p>
-            )}
-            {(["success", "failure"] as const).map((key) => {
-              const branch = s[key] ?? { text: "", hp: 0, items: [] };
-              const update = (v: Partial<typeof branch>) =>
-                patch({ [key]: { ...branch, ...v } });
-              return (
-                <details key={key} className="gates">
-                  <summary>
-                    {key === "success" ? "При успехе" : "При провале"}
-                  </summary>
+                {s.save && (
+                  <label>
+                    Против чего спасбросок
+                    <select
+                      name="threat"
+                      value={s.threat ?? ""}
+                      onChange={(e) =>
+                        patch({
+                          threat: (e.target.value ||
+                            undefined) as Spec["threat"],
+                        })
+                      }
+                    >
+                      <option value="">Обычный спасбросок</option>
+                      {Object.entries(threats).map(([id, name]) => (
+                        <option key={id} value={id}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                    {s.threat && (
+                      <small>
+                        Преимущества от расы и противоядия учитываются для
+                        каждого героя отдельно.
+                      </small>
+                    )}
+                  </label>
+                )}
+                {s.skill === "tools" && (
                   <p>
-                    Укажите сложность проверки. Текст и изменение ОЗ применяются
-                    к каждому герою с этим исходом. Предметы выдаются каждому
-                    герою с этим исходом.
+                    Владение инструментами учитывается в броске. Если нужен сам
+                    предмет, выберите его в условиях запуска.
                   </p>
+                )}
+                {s.skill === "history" && (
                   <label className="pack-check">
                     <input
                       type="checkbox"
-                      checked={branch.ends !== false}
-                      onChange={(e) => update({ ends: e.target.checked })}
+                      checked={!!s.stonework}
+                      onChange={(e) => patch({ stonework: e.target.checked })}
                     />
-                    Завершает событие
+                    Происхождение каменной кладки · знание камня дварфов
                   </label>
-                  {s.requires && s.consumable && s.dc !== null && (
-                    <label className="pack-check">
-                      <input
-                        type="checkbox"
-                        checked={branch.consume !== false}
-                        onChange={(e) => update({ consume: e.target.checked })}
-                      />
-                      Потратить предмет ·{" "}
-                      {room.catalog.find((i) => i.id === s.requires)?.name} ×{" "}
-                      {amount(s)}
+                )}
+                <div className="pair">
+                  {s.skill && s.skill !== "tools" ? (
+                    <label>
+                      Навык
+                      <select
+                        name="skill"
+                        value={s.skill}
+                        onChange={(e) => {
+                          const skill = e.target.value as Skill;
+                          patch({
+                            skill,
+                            stat: skills[skill][1],
+                            stonework: false,
+                          });
+                        }}
+                      >
+                        {stats.map((name, i) => {
+                          const ids = skillIds.filter(
+                            (id) => skills[id][1] === i,
+                          );
+                          return ids.length ? (
+                            <optgroup key={i} label={name}>
+                              {ids.map((id) => (
+                                <option value={id} key={id}>
+                                  {skills[id][0]} · {name.slice(0, 3)}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ) : null;
+                        })}
+                      </select>
+                    </label>
+                  ) : (
+                    <label>
+                      Характеристика
+                      <select
+                        name="stat"
+                        value={s.stat}
+                        onChange={(e) =>
+                          patch({ stat: Number(e.target.value) })
+                        }
+                      >
+                        {stats.map((name, i) => (
+                          <option key={name} value={i}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
                     </label>
                   )}
-                  {branch.ends === false && (
-                    <p>
-                      После подтверждения применятся последствия и откроется
-                      следующая попытка.
-                    </p>
-                  )}
                   <label>
-                    Текст после попытки
-                    <textarea
-                      maxLength={2000}
-                      value={branch.text}
-                      onChange={(e) => update({ text: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Изменение ОЗ · минус для урона
+                    Сложность
                     <input
                       type="number"
                       min={-999}
                       max={999}
-                      defaultValue={branch.hp}
-                      onChange={(e) => update({ hp: Number(e.target.value) })}
+                      name="dc"
+                      placeholder="Необязательно"
+                      value={s.dc ?? ""}
+                      onChange={(e) =>
+                        patch({
+                          dc: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
                     />
                   </label>
-                  <h4>Предметы · {branch.items.length}</h4>
-                  <p>
-                    Герой получает все предметы этого исхода, если его итог с
-                    модификаторами не ниже их порога.
-                  </p>
-                  <Rewards
-                    catalog={room.catalog}
-                    items={branch.items}
-                    change={(items) => update({ items })}
+                </div>
+                <label>
+                  Формула броска
+                  <input
+                    name="formula"
+                    value={s.formula}
+                    onChange={(e) => patch({ formula: e.target.value })}
                   />
-                </details>
-              );
-            })}
+                </label>
+                <label className="pack-check">
+                  <input
+                    type="checkbox"
+                    checked={!!s.advantage}
+                    onChange={(e) =>
+                      patch({
+                        advantage: e.target.checked,
+                        disadvantage: false,
+                      })
+                    }
+                  />
+                  С преимуществом · лучший из двух бросков
+                </label>
+                <label className="pack-check">
+                  <input
+                    type="checkbox"
+                    checked={!!s.disadvantage}
+                    onChange={(e) =>
+                      patch({
+                        disadvantage: e.target.checked,
+                        advantage: false,
+                      })
+                    }
+                  />
+                  С помехой · худший из двух бросков
+                </label>
+                {!s.save && !s.skill && s.stat === 1 && (
+                  <label className="pack-check">
+                    <input
+                      type="checkbox"
+                      checked={!!s.stealth}
+                      onChange={(e) => patch({ stealth: e.target.checked })}
+                    />
+                    Скрытность · учитывать шум доспехов
+                  </label>
+                )}
+                <p>
+                  {dice(s.formula)
+                    ? s.skill === "stealth"
+                      ? "Помеха от шумного доспеха учитывается автоматически."
+                      : s.skill || s.save
+                        ? "Применятся модификатор характеристики и бонус за владение, если он есть."
+                        : "К результату добавится модификатор героя."
+                    : "Пример формулы — 2к6+1к4+4"}
+                </p>
+                <div className="row">
+                  {[false, true].map((v) => (
+                    <button
+                      type="button"
+                      key={String(v)}
+                      aria-pressed={s.private === v}
+                      onClick={() => patch({ private: v })}
+                    >
+                      {v ? "Частная" : "Общая"}
+                    </button>
+                  ))}
+                </div>
+                {s.private ? (
+                  <p>
+                    {s.requires
+                      ? "Героя можно назначить после запуска, когда у него появится нужный предмет."
+                      : "Перед запуском выберите одного героя по решению за столом."}
+                    Остальные увидят проверку.
+                  </p>
+                ) : (
+                  <p>
+                    Все активные герои на момент запуска. Для сюжетных условий
+                    достаточно успеха половины участников.
+                  </p>
+                )}
+
+                {!!draft?.tiers.length && (
+                  <p>
+                    После сохранения общие находки будут выдаваться каждому
+                    герою по его результату. Проверьте сложность и списки
+                    предметов в обоих исходах.
+                  </p>
+                )}
+                {(["success", "failure"] as const).map((key) => {
+                  const branch = s[key] ?? { text: "", hp: 0, items: [] };
+                  const update = (v: Partial<typeof branch>) =>
+                    patch({ [key]: { ...branch, ...v } });
+                  return (
+                    <details key={key} className="gates">
+                      <summary>
+                        {key === "success" ? "При успехе" : "При провале"}
+                      </summary>
+                      <p>
+                        Укажите сложность проверки. Текст и изменение ОЗ
+                        применяются к каждому герою с этим исходом. Предметы
+                        выдаются каждому герою с этим исходом.
+                      </p>
+                      <label className="pack-check">
+                        <input
+                          type="checkbox"
+                          checked={branch.ends !== false}
+                          onChange={(e) => update({ ends: e.target.checked })}
+                        />
+                        Завершает событие
+                      </label>
+                      {s.requires && s.consumable && s.dc !== null && (
+                        <label className="pack-check">
+                          <input
+                            type="checkbox"
+                            checked={branch.consume !== false}
+                            onChange={(e) =>
+                              update({ consume: e.target.checked })
+                            }
+                          />
+                          Потратить предмет ·{" "}
+                          {room.catalog.find((i) => i.id === s.requires)?.name}{" "}
+                          × {amount(s)}
+                        </label>
+                      )}
+                      {branch.ends === false && (
+                        <p>
+                          После подтверждения применятся последствия и откроется
+                          следующая попытка.
+                        </p>
+                      )}
+                      <label>
+                        Текст после попытки
+                        <textarea
+                          maxLength={2000}
+                          value={branch.text}
+                          onChange={(e) => update({ text: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Изменение ОЗ · минус для урона
+                        <input
+                          type="number"
+                          min={-999}
+                          max={999}
+                          defaultValue={branch.hp}
+                          onChange={(e) =>
+                            update({ hp: Number(e.target.value) })
+                          }
+                        />
+                      </label>
+                      <h4>Предметы · {branch.items.length}</h4>
+                      <p>
+                        Герой получает все предметы этого исхода, если его итог
+                        с модификаторами не ниже их порога.
+                      </p>
+                      <Rewards
+                        catalog={room.catalog}
+                        items={branch.items}
+                        change={(items) => update({ items })}
+                      />
+                    </details>
+                  );
+                })}
+              </>
+            )}
           </>
         )}
         <div className="row foot">
@@ -623,7 +674,7 @@ function Editor({
               !dirty
             }
           >
-            Сохранить черновик
+            {quick ? "Сохранить условия" : "Сохранить черновик"}
           </button>
           <button type="button" onClick={close}>
             Закрыть
@@ -648,6 +699,7 @@ function ready(room: Room, c: Challenge, id: string) {
     (c.phase === "draft" && c.mode !== "story" ? c.requires : undefined);
   return (
     member?.active &&
+    local(member, c) &&
     !member.dead &&
     (bypass || !required || member.bag.items[required] >= amount(c))
   );
@@ -1184,7 +1236,7 @@ function Prepared({
               {later ? "Выбрать позже" : "Выберите героя"}
             </option>
             {room.members
-              .filter((m) => m.active && !m.dead)
+              .filter((m) => local(m, c) && m.active && !m.dead)
               .map((m) => (
                 <option
                   key={m.userId}
@@ -1338,6 +1390,27 @@ function Sequence({ events, send }: { events: Scene[]; send: Props["send"] }) {
     </div>
   );
 }
+function Quick({ event, props }: { event: Scene; props: Props }) {
+  const [open, set] = useState(false);
+  const close = () => set(false);
+  return open ? (
+    "fighters" in event ? (
+      <Builder
+        quick
+        room={props.room}
+        b={event}
+        send={props.send}
+        close={close}
+      />
+    ) : (
+      <Editor quick {...props} draft={event} close={close} />
+    )
+  ) : (
+    <button className="quickGate" onClick={() => set(true)}>
+      Настроить условия
+    </button>
+  );
+}
 function Place({
   group,
   props,
@@ -1479,6 +1552,23 @@ function Place({
                   </span>
                 </div>
               )}
+              {master && room.eventNotes?.[e.id] && (
+                <p className="privateNote">
+                  Только мастер · {room.eventNotes[e.id]}
+                </p>
+              )}
+              {master &&
+                !active &&
+                !room.members.some(
+                  (m) => local(m, e) && m.active && !m.dead,
+                ) && (
+                  <p className="eventReason">
+                    Здесь нет активных героев. Переместите их через «Локации».
+                  </p>
+                )}
+              {master && !active && (
+                <Quick key={e.revision} event={e} props={props} />
+              )}
               {master && !active && !battle && e.auto && (
                 <p className="eventReason">
                   Автозапуск · {autoLabel(e.outcome)}
@@ -1584,7 +1674,10 @@ export function Checks(props: Props) {
       }
     >
       <datalist id="locations">
-        {placesOf(all)
+        {(
+          room.places?.map((p) => ({ key: p.path, title: p.path })) ??
+          placesOf(all)
+        )
           .filter((g) => g.key)
           .map((g) => (
             <option key={g.key} value={g.title} />
@@ -1731,13 +1824,20 @@ export function History(props: Props) {
       </section>
       {history
         .filter((c) => area === "*" || "g" + locationKey(c.location) === area)
-        .map((c) =>
-          "fighters" in c ? (
-            <PastBattle key={c.id} b={c} />
-          ) : (
-            <Result key={c.id} {...props} c={c} />
-          ),
-        )}
+        .map((c) => (
+          <div key={c.id}>
+            {room.eventNotes?.[c.id] && (
+              <p className="privateNote">
+                Только мастер · {room.eventNotes[c.id]}
+              </p>
+            )}
+            {"fighters" in c ? (
+              <PastBattle b={c} />
+            ) : (
+              <Result {...props} c={c} />
+            )}
+          </div>
+        ))}
     </div>
   );
 }

@@ -3,7 +3,31 @@ import type { Character } from "./rules";
 export function locationKey(location?: string) {
   return (location ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
 }
+export type PlaceInfo = {
+  path: string;
+  active: boolean;
+  description?: string;
+  note?: string;
+  after?: string;
+  outcome?: string;
+};
+export const separator = " › ";
+export function parentOf(path: string) {
+  return path.split(separator).slice(0, -1).join(separator);
+}
+export function adjacent(from: string, to: string) {
+  return (
+    from !== to &&
+    (parentOf(from) === to ||
+      parentOf(to) === from ||
+      (!parentOf(from) && !parentOf(to)))
+  );
+}
+export function local(m: { place?: string }, event: { location?: string }) {
+  return locationKey(m.place) === locationKey(event.location);
+}
 export type Member = {
+  place?: string;
   dead?: boolean;
   bag: Bag;
   wallet: Wallet;
@@ -33,6 +57,8 @@ export type Listing = {
   characterId?: string;
 };
 export type Room = Listing & {
+  places?: PlaceInfo[];
+  eventNotes?: Record<string, string>;
   catalog: Item[];
   customMonsters: import("./battle").Monster[];
   day: number;

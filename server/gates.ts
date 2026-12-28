@@ -1,3 +1,4 @@
+import { local, locationKey } from "../src/rooms.js";
 import type { Gate } from "../src/checks.js";
 import type { Member } from "../src/rooms.js";
 import type { Query } from "./accounts.js";
@@ -31,7 +32,7 @@ export async function gates(
     const source = events.find((e) => e.id === g.after);
     if (
       g.location !== undefined &&
-      (typeof g.location !== "string" || g.location.length > 80)
+      (typeof g.location !== "string" || g.location.length > 512)
     )
       throw Object.assign(Error("Проверьте локацию"), { statusCode: 400 });
     if (
@@ -65,7 +66,8 @@ export async function gates(
     if (g.requires)
       checks.push(
         members.some(
-          (m) => m.active && !m.dead && m.bag.items[g.requires!] > 0,
+          (m) =>
+            local(m, g) && m.active && !m.dead && m.bag.items[g.requires!] > 0,
         ),
       );
     return (

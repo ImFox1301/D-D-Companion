@@ -1,3 +1,5 @@
+import { locations } from "./places.js";
+import { local } from "../src/rooms.js";
 import { distribute } from "./inheritance.js";
 import { recordStep } from "./battleHistory.js";
 import { throwDice } from "./roll.js";
@@ -84,11 +86,24 @@ export async function roomService(
     }
     if (ids.length) sockets.to(ids.map((x) => x.uid)).emit("refresh");
   }
-  async function log(id: string, text: string, key = randomUUID() as string) {
-    await q("INSERT INTO room_events(room,id,text) VALUES($1,$2,$3)", [
+  await q(
+    "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS places jsonb, ADD COLUMN IF NOT EXISTS event_notes jsonb NOT NULL DEFAULT '{}'",
+  );
+  await q(
+    "ALTER TABLE vitality ADD COLUMN IF NOT EXISTS place text NOT NULL DEFAULT ''",
+  );
+  await q("ALTER TABLE room_events ADD COLUMN IF NOT EXISTS place text");
+  async function log(
+    id: string,
+    text: string,
+    key = randomUUID() as string,
+    place?: string,
+  ) {
+    await q("INSERT INTO room_events(room,id,text,place) VALUES($1,$2,$3,$4)", [
       id,
       key,
       text,
+      place ?? null,
     ]);
   }
   const checks = await checkService(q, log);
@@ -240,6 +255,7 @@ export async function roomService(
         await q("SELECT * FROM seats WHERE room=$1 AND player=$2", [id, player])
       )[0];
     const me = await seat(uid);
+    const showPlaces = await locations(q, r, uid, b, me);
     const getHero = async (player: string, h: string) => {
       check(typeof h === "string" && uuid.test(h), "Выберите персонажа");
       const [row] = await q(
@@ -374,6 +390,7 @@ export async function roomService(
         ]);
       else await q("DELETE FROM seats WHERE room=$1 AND player=$2", [id, uid]);
     } else if (
+      a !== "place" &&
       a !== "read" &&
       a !== "create" &&
       a !== "economy" &&
@@ -521,10 +538,22 @@ export async function roomService(
     const visible = master || own?.state === "joined";
     const members = visible
       ? await q(
-          `SELECT s.player AS "userId", c.data AS character,c.wallet,v.bag,v.hp,v.dead,s.active FROM seats s JOIN characters c ON c.id=s.hero JOIN vitality v ON v.hero=s.hero AND v.room=s.room WHERE s.room=$1 AND s.state='joined' ORDER BY c.data->>'firstName',s.player`,
+          `SELECT s.player AS "userId", c.data AS character,c.wallet,v.place,v.bag,v.hp,v.dead,s.active FROM seats s JOIN characters c ON c.id=s.hero JOIN vitality v ON v.hero=s.hero AND v.room=s.room WHERE s.room=$1 AND s.state='joined' ORDER BY c.data->>'firstName',s.player`,
           [id],
         )
       : [];
+    const current = members.find((m) => m.userId === uid)?.place ?? "";
+    const here = (e: { location?: string }) =>
+      master || local({ place: current }, e);
+    if (!master && visible && (a === "battle" || a === "check")) {
+      const [event] = await q(
+        "SELECT data->>'location' location FROM " +
+          (a === "battle" ? "battles" : "challenges") +
+          " WHERE room=$1 AND id=$2",
+        [id, b.id],
+      );
+      check(event && here(event), "Событие недоступно", 403);
+    }
     const requests = master
       ? await q(
           `SELECT s.player AS "userId",c.data AS character,a.login FROM seats s JOIN accounts a ON a.id=s.player JOIN characters c ON c.id=s.candidate WHERE s.room=$1 ORDER BY a.login`,
@@ -689,13 +718,17 @@ export async function roomService(
             !gatesNow.ready(draft)) ||
           (!draft.private &&
             (!draft.requires || draft.either) &&
-            !fresh.members.some((m: any) => m.active && !m.dead))
+            !fresh.members.some(
+              (m: any) => m.active && !m.dead && local(m, draft),
+            ))
         ) {
           await log(
             id,
             "Автозапуск пропущен · " +
               draft.title +
               " · проверьте состав и условия",
+            undefined,
+            locationKey(draft.location),
           );
           continue;
         }
@@ -710,6 +743,7 @@ export async function roomService(
           !fresh.members.some(
             (m: any) =>
               m.active &&
+              local(m, draft) &&
               m.hp &&
               !m.dead &&
               !draft.exclude?.includes(m.character.id),
@@ -722,6 +756,8 @@ export async function roomService(
             "Автозапуск пропущен · " +
               draft.title +
               " · проверьте состав и условия",
+            undefined,
+            locationKey(draft.location),
           );
           continue;
         }
@@ -795,8 +831,8 @@ export async function roomService(
       : [];
     const events = visible
       ? await q(
-          "SELECT id,at,text,notice,fx FROM room_events WHERE room=$1 ORDER BY at DESC LIMIT 100",
-          [id],
+          "SELECT id,at,text,notice,fx FROM room_events WHERE room=$1 AND ($2 OR place IS NULL OR place=$3) ORDER BY at DESC LIMIT 100",
+          [id, master, locationKey(current)],
         )
       : [];
     return {
@@ -805,14 +841,21 @@ export async function roomService(
       customMonsters: master
         ? r.packs.flatMap((p: any) => p.monsters ?? [])
         : [],
-      battles,
+      battles: battles.filter(here),
+      places: visible ? showPlaces(current) : [],
+      eventNotes: master ? r.event_notes : undefined,
       eventOrder,
       day: r.day,
       rests: r.rests,
-      challenges,
+      challenges: challenges.filter(here),
       sessions,
       pendingCharacterId: own?.candidate ?? undefined,
-      members,
+      members: master
+        ? members
+        : members.map((m) => ({
+            ...m,
+            place: m.place === current ? current : undefined,
+          })),
       requests,
       revoked,
       events,

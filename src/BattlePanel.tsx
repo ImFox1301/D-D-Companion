@@ -1,3 +1,5 @@
+import { MasterNote } from "./Gates";
+import { local } from "./rooms";
 import { SpellDetail } from "./Spellbook";
 import { MonsterPowers } from "./MonsterPowers";
 import {
@@ -72,6 +74,8 @@ export function Builder({
   send,
   close,
   initial,
+  quick,
+  initialNote,
   switchMode,
   b,
 }: {
@@ -79,12 +83,18 @@ export function Builder({
   send: Props["send"];
   close: () => void;
   initial?: Spec;
+  quick?: boolean;
+  initialNote?: string;
   switchMode?: (mode: Spec["mode"]) => void;
   b?: Battle;
 }) {
+  const [note, setNote] = useState(
+    (b && room.eventNotes?.[b.id]) ?? initialNote ?? "",
+  );
   const picker = useRef<HTMLDialogElement>(null);
   const [base, load] = useState<Monster[]>([]);
   useEffect(() => {
+    if (quick) return;
     fetch("/bestiary.json")
       .then((r) => r.json())
       .then(load)
@@ -150,236 +160,247 @@ export function Builder({
   const m = matches.find((x) => x.id === choice) ?? matches[0];
   return (
     <section className="battleEditor">
-      <h2>
-        <Swords />
-        {b ? "Изменить бой" : "Новое событие"}
-      </h2>
-      {!b && (
-        <label>
-          Тип события
-          <select
-            name="mode"
-            value="battle"
-            onChange={(e) => switchMode?.(e.target.value as Spec["mode"])}
-          >
-            <option value="check">Проверка</option>
+      {!quick && (
+        <>
+          <h2>
+            <Swords />
+            {b ? "Изменить бой" : "Новое событие"}
+          </h2>
+          {!b && (
+            <label>
+              Тип события
+              <select
+                name="mode"
+                value="battle"
+                onChange={(e) => switchMode?.(e.target.value as Spec["mode"])}
+              >
+                <option value="check">Проверка</option>
 
-            <option value="story">Сюжетный выбор</option>
-            <option value="battle">Бой</option>
-          </select>
-        </label>
-      )}
-      <label>
-        Название боя
-        <input
-          maxLength={100}
-          value={title}
-          onChange={(e) => name(e.target.value)}
-          placeholder="Засада на мосту"
-        />
-      </label>
-      <Location
-        value={gate.location}
-        change={(location) => change({ ...gate, location })}
-      />
-      <div className="encounterHead">
-        <h3>Противники · {monsters.length} / 50</h3>
-        <button
-          type="button"
-          className="secondary"
-          disabled={monsters.length >= 50}
-          onClick={() => {
-            count(1);
-            filter("");
-            choose("goblin");
-            picker.current?.showModal();
-            picker.current?.scrollTo(0, 0);
-          }}
-        >
-          <Plus />
-          Добавить монстра
-        </button>
-      </div>
-      {!monsters.length && (
-        <p>Выберите противников из бестиария или подключённых наборов.</p>
-      )}
-      {[...new Set(monsters)].map((id) => {
-        const enemy = book.find((x) => x.id === id);
-        const instances = kept.filter((f) => f.monster === id);
-        const title = enemy?.name ?? instances[0]?.name ?? "Противник";
-        const qty = monsters.filter((x) => x === id).length;
-        return (
-          <div key={id} className="enemyRow">
-            <Icon item={{ kind: "monster", icon: enemy?.icon }} />
-            <div>
-              <b>{title}</b>
-              {enemy && (
-                <small>
-                  КД {enemy.ac} · {enemy.hp} ОЗ · ПО {enemy.cr}
-                </small>
-              )}
-            </div>
-            <div
-              className="counter"
-              role="group"
-              aria-label={"Количество · " + title}
-            >
-              <button
-                type="button"
-                aria-label={"Уменьшить · " + title}
-                onClick={() => adjust(id, -1)}
-              >
-                <Minus />
-              </button>
-              <output>{qty}</output>
-              <button
-                type="button"
-                aria-label={"Увеличить · " + title}
-                disabled={monsters.length >= 50}
-                onClick={() => adjust(id, 1)}
-              >
-                <Plus />
-              </button>
-            </div>
-            {instances.length > 0 && (
-              <details>
-                <summary>В бою · {instances.length}</summary>
-                {instances.map((f) => (
-                  <div key={f.id} className="entry">
-                    {f.name} · {f.hp}/{f.max} ОЗ
-                    <button
-                      type="button"
-                      onClick={() => keep(kept.filter((x) => x !== f))}
-                    >
-                      Убрать
-                    </button>
-                  </div>
-                ))}
-              </details>
-            )}
-          </div>
-        );
-      })}
-      <dialog
-        className="monsterPicker"
-        ref={picker}
-        aria-label="Добавить монстра"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) picker.current?.close();
-        }}
-      >
-        <div className="pickerInner">
+                <option value="story">Сюжетный выбор</option>
+                <option value="battle">Бой</option>
+              </select>
+            </label>
+          )}
+          <label>
+            Название боя
+            <input
+              maxLength={100}
+              value={title}
+              onChange={(e) => name(e.target.value)}
+              placeholder="Засада на мосту"
+            />
+          </label>
+          <Location
+            value={gate.location}
+            change={(location) => change({ ...gate, location })}
+          />
           <div className="encounterHead">
-            <h2>
-              <BookOpen />
-              Бестиарий · {book.length}
-            </h2>
+            <h3>Противники · {monsters.length} / 50</h3>
             <button
               type="button"
-              aria-label="Закрыть бестиарий"
-              onClick={() => picker.current?.close()}
+              className="secondary"
+              disabled={monsters.length >= 50}
+              onClick={() => {
+                count(1);
+                filter("");
+                choose("goblin");
+                picker.current?.showModal();
+                picker.current?.scrollTo(0, 0);
+              }}
             >
-              <X />
+              <Plus />
+              Добавить монстра
             </button>
           </div>
-          <label>
-            Найти противника
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => filter(e.target.value)}
-              placeholder="Гоблин, волк, dragon"
-            />
-          </label>
-          {m ? (
-            <>
-              <select
-                aria-label="Противник"
-                value={m.id}
-                onChange={(e) => choose(e.target.value)}
-              >
-                {matches.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name} · ПО {x.cr}
-                  </option>
-                ))}
-              </select>
-              <Template m={m} />
-              <div className="row">
-                <label>
-                  Количество
-                  <input
-                    name="count"
-                    type="number"
-                    min={1}
-                    max={50 - monsters.length}
-                    value={amount || ""}
-                    onChange={(e) => count(Number(e.target.value))}
-                  />
-                </label>
-                <button
-                  disabled={
-                    !Number.isInteger(amount) ||
-                    amount < 1 ||
-                    amount + monsters.length > 50
-                  }
-                  className="primary"
-                  type="button"
-                  onClick={() => {
-                    adjust(m.id, amount);
-                    picker.current?.close();
-                  }}
+          {!monsters.length && (
+            <p>Выберите противников из бестиария или подключённых наборов.</p>
+          )}
+          {[...new Set(monsters)].map((id) => {
+            const enemy = book.find((x) => x.id === id);
+            const instances = kept.filter((f) => f.monster === id);
+            const title = enemy?.name ?? instances[0]?.name ?? "Противник";
+            const qty = monsters.filter((x) => x === id).length;
+            return (
+              <div key={id} className="enemyRow">
+                <Icon item={{ kind: "monster", icon: enemy?.icon }} />
+                <div>
+                  <b>{title}</b>
+                  {enemy && (
+                    <small>
+                      КД {enemy.ac} · {enemy.hp} ОЗ · ПО {enemy.cr}
+                    </small>
+                  )}
+                </div>
+                <div
+                  className="counter"
+                  role="group"
+                  aria-label={"Количество · " + title}
                 >
-                  <Plus />
-                  Добавить в бой
+                  <button
+                    type="button"
+                    aria-label={"Уменьшить · " + title}
+                    onClick={() => adjust(id, -1)}
+                  >
+                    <Minus />
+                  </button>
+                  <output>{qty}</output>
+                  <button
+                    type="button"
+                    aria-label={"Увеличить · " + title}
+                    disabled={monsters.length >= 50}
+                    onClick={() => adjust(id, 1)}
+                  >
+                    <Plus />
+                  </button>
+                </div>
+                {instances.length > 0 && (
+                  <details>
+                    <summary>В бою · {instances.length}</summary>
+                    {instances.map((f) => (
+                      <div key={f.id} className="entry">
+                        {f.name} · {f.hp}/{f.max} ОЗ
+                        <button
+                          type="button"
+                          onClick={() => keep(kept.filter((x) => x !== f))}
+                        >
+                          Убрать
+                        </button>
+                      </div>
+                    ))}
+                  </details>
+                )}
+              </div>
+            );
+          })}
+          <dialog
+            className="monsterPicker"
+            ref={picker}
+            aria-label="Добавить монстра"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) picker.current?.close();
+            }}
+          >
+            <div className="pickerInner">
+              <div className="encounterHead">
+                <h2>
+                  <BookOpen />
+                  Бестиарий · {book.length}
+                </h2>
+                <button
+                  type="button"
+                  aria-label="Закрыть бестиарий"
+                  onClick={() => picker.current?.close()}
+                >
+                  <X />
                 </button>
               </div>
-            </>
-          ) : (
-            <p>Нет совпадений</p>
-          )}
-        </div>
-      </dialog>
-      <details className="gates">
-        <summary>Участники боя</summary>
-        {room.members.map((m) => (
-          <label key={m.userId} className="pack-check">
-            <input
-              type="checkbox"
-              checked={!exclude.includes(m.character.id)}
-              onChange={(e) =>
-                excludeSet(
-                  e.target.checked
-                    ? exclude.filter((id) => id !== m.character.id)
-                    : [...exclude, m.character.id],
-                )
-              }
-            />
-            {fullName(m.character)}
+              <label>
+                Найти противника
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => filter(e.target.value)}
+                  placeholder="Гоблин, волк, dragon"
+                />
+              </label>
+              {m ? (
+                <>
+                  <select
+                    aria-label="Противник"
+                    value={m.id}
+                    onChange={(e) => choose(e.target.value)}
+                  >
+                    {matches.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.name} · ПО {x.cr}
+                      </option>
+                    ))}
+                  </select>
+                  <Template m={m} />
+                  <div className="row">
+                    <label>
+                      Количество
+                      <input
+                        name="count"
+                        type="number"
+                        min={1}
+                        max={50 - monsters.length}
+                        value={amount || ""}
+                        onChange={(e) => count(Number(e.target.value))}
+                      />
+                    </label>
+                    <button
+                      disabled={
+                        !Number.isInteger(amount) ||
+                        amount < 1 ||
+                        amount + monsters.length > 50
+                      }
+                      className="primary"
+                      type="button"
+                      onClick={() => {
+                        adjust(m.id, amount);
+                        picker.current?.close();
+                      }}
+                    >
+                      <Plus />
+                      Добавить в бой
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p>Нет совпадений</p>
+              )}
+            </div>
+          </dialog>
+          <details className="gates">
+            <summary>Участники боя</summary>
+            {room.members
+              .filter((m) => local(m, gate))
+              .map((m) => (
+                <label key={m.userId} className="pack-check">
+                  <input
+                    type="checkbox"
+                    checked={!exclude.includes(m.character.id)}
+                    onChange={(e) =>
+                      excludeSet(
+                        e.target.checked
+                          ? exclude.filter((id) => id !== m.character.id)
+                          : [...exclude, m.character.id],
+                      )
+                    }
+                  />
+                  {fullName(m.character)}
+                </label>
+              ))}
+            <p>При запуске попадут только активные герои в сознании.</p>
+          </details>
+          <label>
+            Преимущество на атаки в первом раунде
+            <select
+              value={opening}
+              onChange={(e) => openingSet(e.target.value)}
+            >
+              <option value="none">Нет</option>
+              <option value="heroes">У героев</option>
+              <option value="monsters">У монстров</option>
+              {!live && (
+                <option value="outcome">По итогу предыдущей проверки</option>
+              )}
+            </select>
           </label>
-        ))}
-        <p>При запуске попадут только активные герои в сознании.</p>
-      </details>
-      <label>
-        Преимущество на атаки в первом раунде
-        <select value={opening} onChange={(e) => openingSet(e.target.value)}>
-          <option value="none">Нет</option>
-          <option value="heroes">У героев</option>
-          <option value="monsters">У монстров</option>
-          {!live && (
-            <option value="outcome">По итогу предыдущей проверки</option>
+          {opening === "outcome" && (
+            <p>
+              Укажите проверку со сложностью в условиях запуска. При успехе
+              преимущество получают герои, при провале — противники.
+            </p>
           )}
-        </select>
-      </label>
-      {opening === "outcome" && (
-        <p>
-          Укажите проверку со сложностью в условиях запуска. При успехе
-          преимущество получают герои, при провале — противники.
-        </p>
+          <MasterNote value={note} change={setNote} />
+        </>
       )}
       {!live && (
         <>
           <Gates
+            expanded={quick}
             room={room}
             id={b?.id ?? ""}
             value={gate}
@@ -415,6 +436,7 @@ export function Builder({
                 monsters,
                 opening,
                 ...gate,
+                note,
                 exclude,
                 revision,
                 keep: kept.map((f) => f.id),
@@ -424,7 +446,11 @@ export function Builder({
             )
           }
         >
-          {b ? "Сохранить изменения" : "Сохранить бой"}
+          {quick
+            ? "Сохранить условия"
+            : b
+              ? "Сохранить изменения"
+              : "Сохранить бой"}
         </button>
         <button onClick={close}>Закрыть</button>
       </div>
@@ -477,6 +503,7 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
           {
             room.members.filter(
               (m) =>
+                local(m, b) &&
                 m.active &&
                 !m.dead &&
                 m.hp &&
@@ -484,28 +511,31 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
             ).length
           }
         </summary>
-        {room.members.map((m) => (
-          <label key={m.userId} className="pack-check">
-            <input
-              type="checkbox"
-              disabled={!m.hp || m.dead || !m.active}
-              checked={
-                !!m.hp &&
-                m.active &&
-                !m.dead &&
-                !excluded.includes(m.character.id)
-              }
-              onChange={(e) =>
-                set(
-                  e.target.checked
-                    ? excluded.filter((x) => x !== m.character.id)
-                    : [...excluded, m.character.id],
-                )
-              }
-            />
-            {fullName(m.character)} · {m.hp} ОЗ {!m.active && " · неактивен"}
-          </label>
-        ))}
+        {room.members
+          .filter((m) => local(m, b))
+          .map((m) => (
+            <label key={m.userId} className="pack-check">
+              <input
+                type="checkbox"
+                disabled={!m.hp || m.dead || !m.active}
+                checked={
+                  !!m.hp &&
+                  local(m, b) &&
+                  m.active &&
+                  !m.dead &&
+                  !excluded.includes(m.character.id)
+                }
+                onChange={(e) =>
+                  set(
+                    e.target.checked
+                      ? excluded.filter((x) => x !== m.character.id)
+                      : [...excluded, m.character.id],
+                  )
+                }
+              />
+              {fullName(m.character)} · {m.hp} ОЗ {!m.active && " · неактивен"}
+            </label>
+          ))}
       </details>
       <div className="row">
         <button
@@ -514,6 +544,7 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
             busy ||
             !room.members.some(
               (m) =>
+                local(m, b) &&
                 m.active &&
                 !m.dead &&
                 m.hp &&

@@ -1,3 +1,4 @@
+import { local, locationKey } from "../src/rooms.js";
 import { penalties } from "../src/equipment.js";
 import { throwDice } from "./roll.js";
 import { randomUUID } from "node:crypto";
@@ -27,7 +28,12 @@ function check(
 }
 export async function checkService(
   q: Query,
-  log: (room: string, text: string) => Promise<void>,
+  log: (
+    room: string,
+    text: string,
+    key?: string,
+    place?: string,
+  ) => Promise<void>,
 ) {
   await q(
     "CREATE TABLE IF NOT EXISTS challenges(id uuid primary key, room uuid references rooms(id), data jsonb not null, created timestamptz DEFAULT clock_timestamp())",
@@ -77,6 +83,7 @@ export async function checkService(
       return active
         .filter(
           (m) =>
+            local(m, c) &&
             (!c.private || c.targets.includes(m.character.id)) &&
             (!c.tool || m.bag.items[c.tool] >= amount(c)),
         )
@@ -98,7 +105,6 @@ export async function checkService(
         // A shared check admits new holders until the first roll fixes the party.
         if (
           c.phase === "active" &&
-          c.tool &&
           !c.private &&
           !c.participants.some((p) => p.total !== undefined)
         )
@@ -325,7 +331,7 @@ export async function checkService(
       } else {
         check(c, "Событие недоступно", 404);
         const eligible = (m: Member) =>
-          !c!.tool || m.bag.items[c!.tool] >= amount(c!);
+          local(m, c!) && (!c!.tool || m.bag.items[c!.tool] >= amount(c!));
         if (op === "start" || op === "assign") {
           if (op === "start") {
             check(c.phase === "draft", "Событие уже запущено", 409);
@@ -616,12 +622,14 @@ export async function checkService(
                   name,
                   modifier,
                 }))
-              : active.map((m) => ({
-                  id: m.character.id,
-                  userId: m.userId,
-                  name: fullName(m.character),
-                  ...effects(c!, m),
-                }));
+              : active
+                  .filter((m) => local(m, c!))
+                  .map((m) => ({
+                    id: m.character.id,
+                    userId: m.userId,
+                    name: fullName(m.character),
+                    ...effects(c!, m),
+                  }));
           } else {
             c.result = result;
             c.awards = awards;
@@ -755,6 +763,8 @@ export async function checkService(
               (op === "cancel" && cmd.keepSpent
                 ? " · использованные вещи сохранены"
                 : ""),
+            undefined,
+            locationKey(c.location),
           );
         // Concurrent party rolls share a revision until the attempt or rules change.
         if (op === "roll" || op === "rollSelf") c.rollStart ??= c.revision ?? 0;
