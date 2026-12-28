@@ -5,7 +5,7 @@
   place-items: center;
   pointer-events: none;
   z-index: 1010;
-  animation: tossFade 1.94s both;
+  animation: tossFade 3s both;
 }
 .throwCard {
   width: min(380px, 94vw);
@@ -31,7 +31,7 @@
   padding: 0 9px;
 }
 .throwCard div {
-  animation: land 1.05s both;
+  animation: land 1.45s both;
   font-weight: 800;
   color: #ffdf9a;
 }
@@ -136,9 +136,6 @@
   color: #dbc4ff;
   font-weight: 700;
 }
-.outcomeStage .outcomeFlash {
-  animation-delay: inherit;
-}
 @keyframes cut {
   0% {
     translate: -90% 50%;
@@ -180,7 +177,7 @@
     opacity: 0;
   }
   6%,
-  74% {
+  84% {
     opacity: 1;
   }
   100% {
@@ -197,7 +194,7 @@
     display: none;
   }
   .throwStage {
-    animation: hideThrow 1.35s steps(1, end) forwards;
+    animation: hideThrow 2.5s steps(1, end) forwards;
   }
 }
 @keyframes hideThrow {

@@ -23,17 +23,12 @@ export function useOutcomes(uid: string) {
   const prior = useRef<Room | undefined>(undefined);
   useEffect(() => {
     if (!toss) return;
-    const id = setTimeout(() => show(undefined), 1950);
+    const id = setTimeout(() => show(undefined), 3000);
     return () => clearTimeout(id);
   }, [toss]);
   const [flash, set] = useState<Flash>();
   const last = useRef<Battle | undefined>(undefined),
     sequence = useRef(0);
-  useEffect(() => {
-    if (!flash) return;
-    const t = setTimeout(() => set(undefined), 4500);
-    return () => clearTimeout(t);
-  }, [flash]);
   function snapshot(room: Room) {
     const previous = last.current;
     const live = room.battles.find((b) => b.phase === "active");
@@ -131,13 +126,46 @@ export function useOutcomes(uid: string) {
         set({ key: ++sequence.current, ...b.rollFeedback, detail: b.title });
     }
   }
-  const Icon = flash?.passed ? Trophy : Skull;
-  const result = flash && (
+  return {
+    snapshot,
+    rolled,
+    effect: (
+      <>
+        {toss && <DiceStage key={toss.key} data={toss.data} />}
+        {flash && (
+          <OutcomeCard
+            key={flash.key}
+            flash={flash}
+            afterDice={!!toss}
+            clear={set}
+          />
+        )}
+      </>
+    ),
+  };
+}
+
+function OutcomeCard({
+  flash,
+  afterDice,
+  clear,
+}: {
+  flash: Flash;
+  afterDice: boolean;
+  clear: (value: undefined) => void;
+}) {
+  // Keep the original delay when the dice disappear or another roll starts.
+  const [delay] = useState(afterDice ? 2600 : 0);
+  useEffect(() => {
+    const id = setTimeout(() => clear(undefined), delay + 4200);
+    return () => clearTimeout(id);
+  }, [delay, clear]);
+  const Icon = flash.passed ? Trophy : Skull;
+  return (
     <div
       className="outcomeStage"
-      style={{ animationDelay: toss ? "1.22s" : "0s" }}
+      style={{ "--result-delay": delay + "ms" } as React.CSSProperties}
       role="status"
-      key={flash.key}
     >
       <div
         className={
@@ -161,15 +189,6 @@ export function useOutcomes(uid: string) {
       </div>
     </div>
   );
-  return {
-    snapshot,
-    rolled,
-    effect: (
-      <>
-        {toss && <DiceStage key={toss.key} data={toss.data} />} {result}
-      </>
-    ),
-  };
 }
 
 export function BattleClock({

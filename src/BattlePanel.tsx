@@ -1,4 +1,3 @@
-import { DiceStage, type Throw } from "./DiceStage";
 import { SpellDetail } from "./Spellbook";
 import { MonsterPowers } from "./MonsterPowers";
 import {
@@ -619,7 +618,6 @@ function Turn({ room, b, uid, send, book }: Playing) {
         ? "cast"
         : "use",
   );
-  const [preview, showPreview] = useState<Throw>();
   const [generated, fill] = useState({ key: 0, values: [] as number[] });
   const [rolling, setRolling] = useState(false);
   const [issue, warn] = useState("");
@@ -633,19 +631,10 @@ function Turn({ room, b, uid, send, book }: Playing) {
           setRolling(true);
           warn("");
           try {
-            const data = await api<{ values: number[]; faces: number[] }>(
-              "rooms",
-              {
-                roomId: room.id,
-                action: "previewRoll",
-                formula,
-              },
-            );
-            showPreview({
-              kind: "roll",
-              title: "Бросок мастера",
+            const data = await api<{ values: number[] }>("rooms", {
+              roomId: room.id,
+              action: "previewRoll",
               formula,
-              ...data,
             });
             fill({ key: generated.key + 1, values: data.values });
           } catch (e) {
@@ -744,7 +733,6 @@ function Turn({ room, b, uid, send, book }: Playing) {
           <Template m={currentMonster} />
         </details>
       )}
-      {preview && <DiceStage key={generated.key} data={preview} />}
       {mine && actor.gear?.blocked && (
         <p>Магия недоступна · нет владения доспехом или щитом.</p>
       )}

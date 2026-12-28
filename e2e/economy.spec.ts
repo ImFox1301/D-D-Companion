@@ -542,13 +542,17 @@ test("Бестиарий, бой, очередь и отдых", async ({ page: 
     }
     await button(master, "Сгенерировать бросок").click();
     await expect(field(master, "d20")).toHaveValue(/^(?:[1-9]|1\d|20)$/);
+    await expect(master.locator(".throwStage")).toHaveCount(0);
     await field(master, "d20").fill("20");
     await button(master, "Проверить попадание").click();
     await expect(button(master, "Нанести урон")).toBeVisible();
+    await expect(master.locator(".throwStage.attack")).toBeVisible();
     await expect(button(player, "Нанести урон")).toHaveCount(0);
     await button(master, "Сгенерировать бросок").click();
     await expect(field(master, "dice").first()).toHaveValue(/^[1-9]/);
+    await expect(master.locator(".throwStage.damage")).toHaveCount(0);
     await button(master, "Нанести урон").click();
+    await expect(master.locator(".throwStage.damage")).toBeVisible();
     await expect(master.locator(".combatResult")).toContainText("урона");
     await button(master, "Отменить последнее действие").click();
     await expect(button(master, "Нанести урон")).toBeVisible();
@@ -824,8 +828,14 @@ test("Бросок игрока с преимуществом, атака в б�
     await expect(player.locator(".crest span")).toHaveText(/^-?\d+$/);
     await expect(player.locator(".throwStage canvas")).toBeVisible();
     await expect(player.locator(".throwStage")).toContainText("Преимущество");
-    await player.waitForTimeout(960);
+    await player.waitForTimeout(1550);
     await player.screenshot({ path: test.info().outputPath("toss.png") });
+    await expect(player.locator(".throwStage")).toHaveCount(0);
+    await expect(player.locator(".outcomeFlash")).toHaveCSS("opacity", "1");
+    await expect(player.locator(".outcomeFlash")).toHaveCSS(
+      "animation-duration",
+      "4.2s",
+    );
     await capture(player, "rolled-result");
     await expect(master.locator(".participant .result")).toContainText(
       "Два броска",

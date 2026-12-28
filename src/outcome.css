@@ -38,7 +38,7 @@
   box-shadow:
     0 12px 64px #080611bb,
     0 0 42px color-mix(in srgb, var(--glow) 22%, transparent);
-  animation: revealOutcome 3.2s both;
+  animation: revealOutcome 4.2s var(--result-delay, 0s) both;
 }
 .outcomeFlash:before {
   content: "";
@@ -62,7 +62,8 @@
   width: 80px;
   height: 80px;
   position: relative;
-  animation: crestRise 0.62s cubic-bezier(0.2, 0.8, 0.2, 1.3);
+  animation: crestRise 0.62s var(--result-delay, 0s)
+    cubic-bezier(0.2, 0.8, 0.2, 1.3) both;
 }
 .crest:before,
 .crest:after {
@@ -98,7 +99,7 @@
   color: inherit;
 }
 .outcomeFlash.lost strong {
-  animation: impact 0.38s 0.35s;
+  animation: impact 0.38s calc(var(--result-delay, 0s) + 0.35s);
 }
 .account .outcomeFlash small {
   color: #e1dbef;

@@ -132,7 +132,7 @@ export function DiceStage({ data: t }: { data: Throw }) {
       visible.forEach(({ value, sides, row }, i) => {
         const time = reduced
             ? 1
-            : Math.min(1, (now - start) / (790 + 45 * (i % 4))),
+            : Math.min(1, (now - start) / (1250 + 55 * (i % 4))),
           rest = (1 - time) ** 2;
         const cols = Math.min(6, visible.length),
           r = Math.min(43, 155 / cols);
@@ -201,7 +201,7 @@ export function DiceStage({ data: t }: { data: Throw }) {
         });
         c.restore();
       });
-      if (!reduced && now - start < 1050) frame = requestAnimationFrame(draw);
+      if (!reduced && now - start < 1450) frame = requestAnimationFrame(draw);
     }
     draw(start);
     return () => cancelAnimationFrame(frame);
