@@ -88,11 +88,41 @@
 .account .rooms details.gates[data-quick]:not([open]) ~ .row {
   display: none;
 }
-.account .rooms button.backToPlans {
+.account .rooms .row.cancelActions {
   display: flex;
-  margin-top: 10px;
-  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.account .rooms .cancelActions button:not(.more) {
+  margin: 0;
   justify-content: center;
+}
+.account .rooms .cancelActions button.backToPlans {
+  color: #f2eaff;
+  border-color: #9978c8;
+  background: #493461;
+}
+.account .rooms .placeGroups .place {
+  padding-bottom: 12px;
+}
+.account .rooms .scene .gateFailure {
+  display: block;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #ffca91;
+  margin: 9px 0 0;
+  overflow-wrap: anywhere;
+}
+.sceneState.failed {
+  color: #ffbeac;
+  background: #ef7f671c;
+}
+@media (max-width: 550px) {
+  .account .rooms .cancelActions button:not(.more) {
+    flex: 1 1 auto;
+    padding: 9px 7px;
+    font-size: 13px;
+  }
 }
 
 .mapPanel .travel {
@@ -478,7 +508,7 @@
   outline-offset: 3px;
   border-radius: 8px;
 }
-.scene.folded > :not(.sceneHead, .planBody),
+.scene.folded > :not(.sceneHead, .planBody, .gateFailure),
 .scene.folded > .planBody > :not(.row) {
   display: none !important;
 }

@@ -61,8 +61,9 @@ async function grant(master: Page, asset: string, count: number) {
 }
 
 async function transfer(page: Page, recipient: string, count: number) {
+  await button(page, "Передать").click();
   await page.locator('[data-recipient="' + recipient + '"]').click();
-  await field(page, "transferQty").fill(String(count));
+  await field(page, "quantity").fill(String(count));
   await button(page, "Передать").click();
 }
 
@@ -446,18 +447,33 @@ test("Зелье восстанавливает здоровье, а сняти�
     await capture(master, "master-inventory");
     await healing(player).click();
     await expect(field(player, "roll")).toHaveCount(0);
+    await expect(player.locator(".operations")).toHaveCount(0);
+    await expect(player.getByRole("dialog")).toContainText("Зелье лечения");
+    await player.getByRole("dialog").screenshot({
+      scale: "css",
+      path: test.info().outputPath("player-potion.png"),
+    });
+    await player
+      .getByRole("dialog")
+      .getByRole("button", { name: "Закрыть" })
+      .click();
+    await expect(player.getByRole("dialog")).toHaveCount(0);
     await capture(player, "player-inventory");
     await player.locator(".loadout").screenshot({
       scale: "css",
       path: test.info().outputPath("equipment.png"),
     });
+    await healing(player).click();
     await button(player, "Применить").click();
+    await expect(player.getByRole("dialog")).toHaveCount(0);
     await field(master, "roll").fill("3");
     await button(master, "Подтвердить лечение").click();
     await expect(healing(player)).toContainText("2");
     await expect(healing(master)).toContainText("2");
     await player.locator('[data-item="shield"]').click();
     await button(player, "Снять").click();
+    await expect(player.locator("dialog.itemDialog")).toHaveCount(0);
+    await player.locator('[data-item="shield"]').click();
     await expect(button(player, "Экипировать")).toBeVisible();
     await button(master, "Обзор").click();
     await expect(master.getByTestId("room-hp")).toHaveText(
@@ -510,6 +526,7 @@ test("Активные герои передают золото напрямую
     await button(master, "Отклонить").click();
     await expect(button(master, "Подтвердить")).toHaveCount(0);
     await expect(healing(player)).toContainText("3");
+    await healing(player).click();
     await transfer(player, receiver.userId, 1);
     await button(master, "Подтвердить").click();
     await expect(healing(player)).toContainText("2");
@@ -743,6 +760,13 @@ test("Бестиарий, бой, очередь и отдых", async ({ page: 
     await expect(button(master, "Нанести урон")).toBeVisible();
     await expect(button(player, "Отменить последнее действие")).toHaveCount(0);
     await button(master, "Отменить бой").click();
+    await expect(master.locator(".cancelActions button")).toHaveText([
+      "Удалить навсегда",
+      "Вернуть в планы",
+      "Назад",
+    ]);
+    master.once("dialog", (dialog) => dialog.dismiss());
+    await button(master, "Удалить навсегда").click();
     await button(master, "Вернуть в планы").click();
     await expect(player.locator(".playerTurn .unit")).toHaveCount(0);
     await button(master, "Обзор").click();
@@ -983,6 +1007,15 @@ test("Повторная попытка взлома, расход набора 
     await button(master, "Начать").click();
     await expect(button(master, "Записать бросок")).toBeVisible();
     await button(master, "Отменить событие").click();
+    await expect(master.locator(".cancelActions button")).toHaveText([
+      "Удалить навсегда",
+      "Вернуть в планы",
+      "Назад",
+    ]);
+    master.once("dialog", (dialog) => dialog.dismiss());
+    await button(master, "Удалить навсегда").click();
+    await expect(button(master, "Вернуть в планы")).toBeVisible();
+    master.once("dialog", (dialog) => dialog.accept());
     await button(master, "Удалить навсегда").click();
     await expect(master.getByText("Взлом сундука")).toHaveCount(0);
   } finally {
@@ -1403,4 +1436,73 @@ test("JSON сценария, подтверждение и понятные ош
     page.getByText("Стража моста", { exact: true }).first(),
   ).toBeVisible();
   await expect(page.getByText("Охрана", { exact: true })).toHaveCount(0);
+});
+test("Автозапуск скрывает ручной старт и объясняет неподходящий исход", async ({
+  page,
+  browser,
+}) => {
+  const player = await browser.newPage();
+  try {
+    await register(page);
+    const { id: roomId } = await post<Room>(page, "rooms", {
+      action: "create",
+      name: "Крепость",
+      private: false,
+    });
+    const { hero } = await join(player, roomId, "Эрик");
+    const cmd = (action: string, data: object) =>
+      post<Room>(page, "rooms", { action, roomId, ...data });
+    const id = randomUUID(),
+      check = randomUUID(),
+      fight = randomUUID();
+    const spec = {
+      title: "Осмотр",
+      description: "",
+      private: false,
+      stat: 4,
+      dc: 19,
+      formula: "1к20",
+      mode: "check",
+      tiers: [],
+    };
+    const gate = { auto: true, after: id, outcome: "success" };
+    await cmd("check", { op: "save", id, spec });
+    await cmd("check", {
+      op: "save",
+      id: check,
+      spec: { ...spec, title: "Секрет", ...gate },
+    });
+    await cmd("battle", {
+      op: "save",
+      id: fight,
+      monsters: ["wolf"],
+      title: "Стая",
+      ...gate,
+    });
+    await page.goto("/#room=" + roomId);
+    await button(page, "События").click();
+    await expect(button(page, "Начать")).toHaveCount(1);
+    await expect(
+      page.locator(".sceneState").filter({ hasText: "Авто" }),
+    ).toHaveCount(2);
+    await cmd("check", { op: "start", id });
+    await cmd("check", { op: "roll", id, heroId: hero.id, rolls: [1] });
+    await cmd("check", { op: "finish", id });
+    await expect(page.locator(".gateFailure:visible")).toHaveCount(2);
+    await expect(page.locator(".gateFailure").first()).toContainText(
+      "«Осмотр» — провал",
+    );
+    await expect(button(page, "Начать")).toHaveCount(0);
+    await button(page, "Развернуть событие · Секрет").click();
+    await button(page, "Настроить условия").click();
+    await page
+      .locator("#scene-" + check)
+      .getByLabel("Завершённое событие")
+      .selectOption("");
+    await button(page, "Сохранить условия").click();
+    await expect(button(page, "Начать")).toBeEnabled();
+    await expect(page.locator(".gateFailure")).toHaveCount(1);
+  } finally {
+    await player.close();
+  }
 });

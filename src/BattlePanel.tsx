@@ -494,6 +494,7 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
       )}
       <Missing value={b} room={room} />
       {b.requires &&
+        !b.auto &&
         !b.announced &&
         !!unmet(room, b) &&
         (b.either || !unmet(room, { after: b.after, outcome: b.outcome })) && (
@@ -513,7 +514,7 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
             : "Событие видно игрокам. Когда условие выполнено, начните бой."}
         </p>
       )}
-      {empty && !b.announced && (
+      {empty && !b.announced && !b.auto && (
         <p>Нажмите «Начать», чтобы подготовить бой к входу героев.</p>
       )}
       <details className="partySelect">
@@ -557,33 +558,35 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
           ))}
       </details>
       <div className="row">
-        <button
-          className="primary"
-          disabled={
-            busy ||
-            (empty
-              ? !!b.announced
-              : !room.members.some(
-                  (m) =>
-                    local(m, b) &&
-                    m.active &&
-                    !m.dead &&
-                    m.hp &&
-                    !excluded.includes(m.character.id),
-                ))
-          }
-          onClick={() =>
-            send("battle", {
-              op: "start",
-              id: b.id,
-              revision: b.revision,
-              exclude: excluded,
-            })
-          }
-        >
-          <Play />
-          Начать
-        </button>
+        {!b.auto && (
+          <button
+            className="primary"
+            disabled={
+              busy ||
+              (empty
+                ? !!b.announced
+                : !room.members.some(
+                    (m) =>
+                      local(m, b) &&
+                      m.active &&
+                      !m.dead &&
+                      m.hp &&
+                      !excluded.includes(m.character.id),
+                  ))
+            }
+            onClick={() =>
+              send("battle", {
+                op: "start",
+                id: b.id,
+                revision: b.revision,
+                exclude: excluded,
+              })
+            }
+          >
+            <Play />
+            Начать
+          </button>
+        )}
         {b.announced ? (
           <button
             onClick={() =>
@@ -1517,7 +1520,7 @@ export function LiveBattle(props: Playing) {
       )}
       {!b.endsAt && <Turn {...props} key={"turn-" + b.id + b.revision} />}
       {master && (
-        <div className="row">
+        <div className={confirm === "cancel" ? "row cancelActions" : "row"}>
           {confirm ? (
             <>
               <p>
@@ -1527,8 +1530,23 @@ export function LiveBattle(props: Playing) {
               </p>
               {confirm === "cancel" ? (
                 <>
-                  <button className="danger" onClick={() => run("delete")}>
+                  <button
+                    className="danger"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Удалить бой «" +
+                            b.title +
+                            "» навсегда? Вернуть его в планы будет нельзя.",
+                        )
+                      )
+                        run("delete");
+                    }}
+                  >
                     Удалить навсегда
+                  </button>
+                  <button className="backToPlans" onClick={() => run("reset")}>
+                    Вернуть в планы
                   </button>
                 </>
               ) : b.endsAt ? (
@@ -1549,11 +1567,6 @@ export function LiveBattle(props: Playing) {
                 </>
               )}
               <button onClick={() => ask("")}>Назад</button>
-              {confirm === "cancel" && (
-                <button className="backToPlans" onClick={() => run("reset")}>
-                  Вернуть в планы
-                </button>
-              )}
             </>
           ) : (
             <>

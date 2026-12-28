@@ -59,6 +59,17 @@ export type Listing = {
 export type Room = Listing & {
   places?: PlaceInfo[];
   eventNotes?: Record<string, string>;
+  pastChecks?: Record<
+    string,
+    {
+      title: string;
+      result?: string;
+      mode: string;
+      options?: string[];
+      dc: number | null;
+      phase: "done";
+    }
+  >;
   catalog: Item[];
   customMonsters: import("./battle").Monster[];
   day: number;

@@ -427,9 +427,6 @@ body:has(.monsterPicker[open]) {
 .placeGroups:not(:empty) + .noScenes {
   display: none;
 }
-.account .place:has(.placeList[hidden]):not(:has(.sequence)) {
-  padding-bottom: 0;
-}
 .place > small {
   display: block;
   color: #86e2bf;

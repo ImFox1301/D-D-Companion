@@ -857,7 +857,24 @@ export async function roomService(
     if (a === "check" && ["cancel", "reset", "delete"].includes(b.op))
       return room(uid, { action: "read", roomId: id });
     let eventOrder: string[] | undefined;
+    let pastChecks;
+    // The history window may not include a finished check still referenced by a plan.
     if (master) {
+      const seen = new Set([...challenges, ...battles].map((e) => e.id));
+      const missing = [...challenges, ...battles].flatMap((e) =>
+        e.phase === "draft" && "after" in e && e.after && !seen.has(e.after)
+          ? [e.after]
+          : [],
+      );
+      if (missing.length) {
+        const past = await q(
+          "SELECT id,data->>'title' title,data->>'result' result,data->>'mode' mode,data->'options' options,data->'dc' dc FROM challenges WHERE room=$1 AND id=ANY($2::uuid[]) AND data->>'phase'='done'",
+          [id, missing],
+        );
+        pastChecks = Object.fromEntries(
+          past.map(({ id, ...fields }) => [id, { ...fields, phase: "done" }]),
+        );
+      }
       const pending = await q(
         "SELECT id,created,data->>'location' AS place FROM challenges WHERE room=$1 AND data->>'phase' IN ('active','draft') UNION ALL SELECT id,created,data->>'location' AS place FROM battles WHERE room=$1 AND data->>'phase' IN ('active','draft') ORDER BY created,id",
         [id],
@@ -922,6 +939,7 @@ export async function roomService(
       battles: battles.filter(here),
       places: visible ? showPlaces(current) : [],
       eventNotes: master ? r.event_notes : undefined,
+      pastChecks,
       eventOrder,
       day: r.day,
       rests: r.rests,

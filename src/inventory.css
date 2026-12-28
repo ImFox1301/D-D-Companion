@@ -203,10 +203,6 @@
 .itemIcon.armor {
   color: #c6a9ff;
 }
-.inventory .operations {
-  position: sticky;
-  top: 14px;
-}
 .receipt,
 .exchange {
   animation: appear 0.35s;
@@ -241,17 +237,8 @@
   width: 100%;
   text-overflow: ellipsis;
 }
-.inventory .operations .primary {
-  margin: 4px 0;
-}
 @media (max-width: 900px) {
-  .inventory .operations {
-    position: static;
-  }
   .inventory .pile {
-    gap: 10px;
-  }
-  .inventory .room-grid {
     gap: 10px;
   }
   .money {
@@ -262,8 +249,16 @@
     font-size: 13px;
   }
 }
-.account .rooms .inventory .masterBag {
-  grid-template-columns: minmax(0, 1fr);
+.account .rooms .itemDialog .playerItem {
+  display: grid;
+  gap: 12px;
+}
+.account .rooms .itemDialog .playerItem button {
+  justify-content: center;
+  width: 100%;
+}
+.account .rooms .itemDialog .playerItem label {
+  margin-top: 0;
 }
 .account .rooms .inventory .issueItem {
   width: 100%;
@@ -414,9 +409,6 @@
 .workshop .pair {
   margin: 8px 0;
   gap: 8px;
-}
-.inventory .operations {
-  scroll-margin-top: 12px;
 }
 .inventory .receipt {
   position: fixed;

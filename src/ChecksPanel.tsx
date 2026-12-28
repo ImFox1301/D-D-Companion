@@ -10,7 +10,14 @@ import { explain } from "./checks";
 import { Rewards } from "./Rewards";
 import { ItemSelect } from "./Catalog";
 import { amount, spends } from "./checks";
-import { autoLabel, Gates, Missing, Location, unmet } from "./Gates";
+import {
+  failedOutcome,
+  autoLabel,
+  Gates,
+  Missing,
+  Location,
+  unmet,
+} from "./Gates";
 import {
   DraftBattle,
   LiveBattle,
@@ -1176,14 +1183,29 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                 При конфликте оставить уже использованные или переданные вещи
               </label>
             )}
-            <div className="row">
+            <div className="row cancelActions">
               {live ? (
                 <>
                   <button
                     className="danger"
-                    onClick={() => act("delete", { keepSpent: keep })}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Удалить событие «" +
+                            c.title +
+                            "» навсегда? Вернуть его в планы будет нельзя.",
+                        )
+                      )
+                        act("delete", { keepSpent: keep });
+                    }}
                   >
                     Удалить навсегда
+                  </button>
+                  <button
+                    className="backToPlans"
+                    onClick={() => act("reset", { keepSpent: keep })}
+                  >
+                    Вернуть в планы
                   </button>
                 </>
               ) : (
@@ -1196,14 +1218,6 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
               )}
               <button onClick={() => ask(false)}>Назад</button>
             </div>
-            {live && (
-              <button
-                className="backToPlans"
-                onClick={() => act("reset", { keepSpent: keep })}
-              >
-                Вернуть в планы
-              </button>
-            )}
           </>
         ))}
     </section>
@@ -1242,7 +1256,7 @@ function Prepared({
           {room.catalog.find((i) => i.id === c.tool)?.name} × {amount(c)}
         </p>
       )}
-      {later && (
+      {later && !c.auto && (
         <p>
           Можно открыть заранее.{" "}
           {c.private
@@ -1252,7 +1266,7 @@ function Prepared({
               : "Герои увидят событие при входе в локацию."}
         </p>
       )}
-      {c.private && (
+      {c.private && !c.auto && (
         <label>
           Кто проходит проверку?
           <select value={selected} onChange={(e) => set(e.target.value)}>
@@ -1275,24 +1289,26 @@ function Prepared({
         </label>
       )}
       <div className="row">
-        <button
-          className="primary"
-          disabled={
-            busy ||
-            (!later &&
-              !room.members.some(
-                (m) =>
-                  (!c.private || m.character.id === to) &&
-                  ready(room, c, m.character.id),
-              ))
-          }
-          onClick={() =>
-            send("check", { op: "start", id: c.id, heroId: selected })
-          }
-        >
-          <Play />
-          {c.mode === "story" ? "Начать выбор" : "Начать"}
-        </button>
+        {!c.auto && (
+          <button
+            className="primary"
+            disabled={
+              busy ||
+              (!later &&
+                !room.members.some(
+                  (m) =>
+                    (!c.private || m.character.id === to) &&
+                    ready(room, c, m.character.id),
+                ))
+            }
+            onClick={() =>
+              send("check", { op: "start", id: c.id, heroId: selected })
+            }
+          >
+            <Play />
+            {c.mode === "story" ? "Начать выбор" : "Начать"}
+          </button>
+        )}
         <button onClick={edit}>Изменить</button>
         <button onClick={() => send("check", { op: "cancel", id: c.id })}>
           Отменить
@@ -1461,8 +1477,10 @@ function Quick({ event, props }: { event: Scene; props: Props }) {
 function SceneCard({
   event,
   state,
+  failure,
   children,
 }: {
+  failure?: string;
   event: Scene;
   state: string;
   children: React.ReactNode;
@@ -1470,8 +1488,9 @@ function SceneCard({
   const active = event.phase === "active";
   const running = active && "fighters" in event;
   const [expanded, toggle] = useState(active);
-  const tone =
-    state === "В игре"
+  const tone = failure
+    ? "failed"
+    : state === "В игре"
       ? "playing"
       : state === "В планах" || state === "Авто"
         ? "available"
@@ -1486,7 +1505,9 @@ function SceneCard({
       {!running && (
         <div className="sceneHead" onClick={() => toggle(!expanded)}>
           <SceneTitle event={event} />
-          <span className={"sceneState " + tone}>{state}</span>
+          <span className={"sceneState " + tone}>
+            {failure ? "Недоступно" : state}
+          </span>
           <button
             type="button"
             className="sceneToggle"
@@ -1500,6 +1521,12 @@ function SceneCard({
             {expanded ? <ChevronUp /> : <ChevronDown />}
           </button>
         </div>
+      )}
+      {failure && (
+        <p className="gateFailure">
+          <strong>Не выполнены условия открытия.</strong> {failure} Измените
+          условия запуска.
+        </p>
       )}
       {children}
     </article>
@@ -1643,6 +1670,11 @@ function Place({
           return (
             <SceneCard
               key={e.id + ":" + e.phase}
+              failure={
+                master && !active && (e.auto || !e.either || !e.requires)
+                  ? failedOutcome(room, e)
+                  : undefined
+              }
               event={e}
               state={
                 paused
@@ -1651,12 +1683,12 @@ function Place({
                     ? "Ожидание"
                     : active
                       ? "В игре"
-                      : blocked
-                        ? "Есть условия"
-                        : wait
-                          ? "Ожидает"
-                          : e.auto
-                            ? "Авто"
+                      : e.auto
+                        ? "Авто"
+                        : blocked
+                          ? "Есть условия"
+                          : wait
+                            ? "Ожидает"
                             : "В планах"
               }
             >

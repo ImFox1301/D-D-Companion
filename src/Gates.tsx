@@ -28,7 +28,9 @@ export function Gates({
   const events = [...room.challenges, ...room.battles].filter(
     (e) => e.id !== id && (e.phase === "draft" || e.phase === "active"),
   );
-  const source = room.challenges.find((c) => c.id === value.after);
+  const source =
+    room.challenges.find((c) => c.id === value.after) ??
+    (value.after ? room.pastChecks?.[value.after] : undefined);
   return (
     <details
       className="gates"
@@ -48,7 +50,7 @@ export function Gates({
           <option value="">Не требуется</option>
           {value.after && !events.some((e) => e.id === value.after) && (
             <option hidden disabled value={value.after}>
-              Сохранённое условие
+              {source?.title ?? "Сохранённое условие"}
             </option>
           )}
           {events.map((c) => (
@@ -128,6 +130,30 @@ export function autoLabel(outcome?: string) {
       ? "Провалено"
       : outcome || "Любой исход";
 }
+export function failedOutcome(room: Room, value: Gate) {
+  if (!value.after || !value.outcome) return;
+  const source =
+    room.challenges.find((e) => e.id === value.after) ??
+    room.pastChecks?.[value.after];
+  if (source?.phase !== "done" || source.result === value.outcome) return;
+  const describe = (result?: string) =>
+    !result
+      ? "нет результата"
+      : source.mode === "story"
+        ? result
+        : result === "success"
+          ? "успех"
+          : "провал";
+  return (
+    "«" +
+    source.title +
+    "» — " +
+    describe(source.result) +
+    ". Нужный исход — " +
+    describe(value.outcome) +
+    "."
+  );
+}
 export function unmet(room: Room, value: Gate) {
   const after = [...room.challenges, ...room.battles].find(
     (e) => e.id === value.after,
@@ -135,13 +161,12 @@ export function unmet(room: Room, value: Gate) {
   const missing = [];
   if (value.after && after && after.phase !== "done")
     missing.push("завершить «" + (after?.title ?? "недоступное событие") + "»");
-  else if (
-    value.outcome &&
-    after &&
-    "result" in after &&
-    after.result !== value.outcome
-  )
-    missing.push("другой исход события «" + after.title + "»");
+  else if (failedOutcome(room, value))
+    missing.push(
+      "получить другой исход события «" +
+        (after?.title ?? room.pastChecks?.[value.after!]?.title) +
+        "»",
+    );
   if (
     value.requires &&
     !room.members.some(

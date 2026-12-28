@@ -14,7 +14,6 @@ import {
   Shield,
   Swords,
   Package,
-  HandCoins,
   Hourglass,
   ArrowRight,
   Gift,
@@ -227,14 +226,10 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
   const nowMaster = room.role === "master",
     mine = owner.userId === uid;
   const actor = room.members.find((m) => m.userId === uid);
-  const take = !mine && !nowMaster;
-  const others = room.members.filter((m) => m.userId !== uid);
   const { bag, character: h } = owner;
-  const [chosen, pick] = useState(""),
-    [recipient, target] = useState(""),
-    [feedback, report] = useState(""),
+  const [feedback, report] = useState(""),
     [modal, showModal] = useState<string | null>(null);
-  const [throwAt, aim] = useState(uid);
+  const chosen = modal ?? "";
   const [category, group] = useState("all");
   const retry = useRef({ key: "", id: "" });
   useEffect(() => {
@@ -242,33 +237,15 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
     const t = setTimeout(() => report(""), 4000);
     return () => clearTimeout(t);
   }, [feedback]);
-  const item = room.catalog.find((i) => i.id === chosen && bag.items[i.id]);
-  const qty = isCoin(chosen) ? owner.wallet[chosen] : bag.items[chosen];
-  const name = itemName(room, chosen);
-  const waived = !!bag.waivers?.includes(chosen);
   const effects = penalties(h, bag, room.catalog);
-  const equipped = bag.equipped.includes(chosen);
-  const destination = take
-    ? owner
-    : (others.find((m) => m.userId === recipient) ?? others[0]);
   const active = !!actor?.active;
 
   const available = room.catalog.filter(
     (i) => bag.items[i.id] && (i.kind === category || category === "all"),
   );
-  const operations = useRef<HTMLDivElement>(null);
   const select = (id: string) => {
-    pick(id);
     report("");
-    aim(uid);
-    if (nowMaster) {
-      showModal(id);
-      return;
-    }
-    if (window.matchMedia("(max-width:900px)").matches)
-      requestAnimationFrame(() =>
-        operations.current?.scrollIntoView({ block: "start" }),
-      );
+    showModal(id);
   };
   function act(op: string, b: Record<string, unknown>, note: string) {
     const data = { op, actorId: actor?.character.id, ...b };
@@ -290,315 +267,130 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
           {feedback}
         </div>
       )}
-      <div className={nowMaster ? "room-grid masterBag" : "room-grid"}>
-        <div className="pile">
-          <section>
-            <div className="row identity">
-              <Portrait race={h.race} photo={h.photo} />
-              <div>
-                <b>{fullName(h)}</b>
-                <div className="summary">
-                  <Effect hp={owner.hp} />
-                  <Heart />
-                  {owner.hp} / {h.hp}
-                  <Shield />
-                  КД {h.ac}
-                </div>
+      <div className="pile">
+        <section>
+          <div className="row identity">
+            <Portrait race={h.race} photo={h.photo} />
+            <div>
+              <b>{fullName(h)}</b>
+              <div className="summary">
+                <Effect hp={owner.hp} />
+                <Heart />
+                {owner.hp} / {h.hp}
+                <Shield />
+                КД {h.ac}
               </div>
             </div>
-            {slotMax(h) > 0 && (
-              <div className="row">
-                <Sparkles />
-                Ячейки I · {bag.slots} / {slotMax(h)}
-                {nowMaster && (
-                  <button
-                    disabled={bag.slots >= slotMax(h)}
-                    onClick={() =>
-                      act(
-                        "restoreSlot",
-                        { userId: owner.userId, characterId: h.id },
-                        "Ячейка восстановлена",
-                      )
-                    }
-                  >
-                    Вернуть ячейку
-                  </button>
-                )}
-                {mine && (
-                  <button
-                    disabled={
-                      !active ||
-                      effects.blocked ||
-                      bag.slots === 0 ||
-                      room.battles.some((b) => b.phase === "active")
-                    }
-                    onClick={() => act("spendSlot", {}, "Ячейка израсходована")}
-                  >
-                    Потратить ячейку
-                  </button>
-                )}
-              </div>
-            )}
-            <p>
-              Скорость {effects.speed} фт.{" "}
-              {effects.blocked &&
-                " · Нет владения бронёй или щитом. Магия недоступна, помеха на броски Силы и Ловкости."}
-              {effects.stealth && " · Помеха на Скрытность"}
-              {effects.attack && " · Помеха на атаки оружием"}
-            </p>
-            <SkillSheet hero={h} />
-            <Spellbook
-              owner={owner}
-              mine={mine}
-              busy={room.battles.some((b) => b.phase === "active")}
-              save={(args) => act("prepare", args, "Магия подготовлена")}
-            />
-            {bag.antitoxinUntil && <Antitoxin until={bag.antitoxinUntil} />}
-            <Loadout
-              owner={owner}
-              catalog={room.catalog}
-              chosen={chosen}
-              select={select}
-            />
-          </section>
-          {nowMaster && (
-            <button className="primary issueItem" onClick={() => showModal("")}>
-              <Gift />
-              Выдать предмет
-            </button>
-          )}
-          <Money member={owner} selected={chosen} select={select} />
-          <section>
-            <h2>
-              <Backpack />
-              Рюкзак
-            </h2>
-            <div className="filters">
-              {Object.entries({ all: "Всё", ...kinds }).map(([key, title]) => (
+          </div>
+          {slotMax(h) > 0 && (
+            <div className="row">
+              <Sparkles />
+              Ячейки I · {bag.slots} / {slotMax(h)}
+              {nowMaster && (
                 <button
-                  key={key}
-                  aria-pressed={category === key}
-                  onClick={() => group(key)}
+                  disabled={bag.slots >= slotMax(h)}
+                  onClick={() =>
+                    act(
+                      "restoreSlot",
+                      { userId: owner.userId, characterId: h.id },
+                      "Ячейка восстановлена",
+                    )
+                  }
                 >
-                  {title}
+                  Вернуть ячейку
                 </button>
-              ))}
+              )}
+              {mine && (
+                <button
+                  disabled={
+                    !active ||
+                    effects.blocked ||
+                    bag.slots === 0 ||
+                    room.battles.some((b) => b.phase === "active")
+                  }
+                  onClick={() => act("spendSlot", {}, "Ячейка израсходована")}
+                >
+                  Потратить ячейку
+                </button>
+              )}
             </div>
-            {available.map((i) => (
+          )}
+          <p>
+            Скорость {effects.speed} фт.{" "}
+            {effects.blocked &&
+              " · Нет владения бронёй или щитом. Магия недоступна, помеха на броски Силы и Ловкости."}
+            {effects.stealth && " · Помеха на Скрытность"}
+            {effects.attack && " · Помеха на атаки оружием"}
+          </p>
+          <SkillSheet hero={h} />
+          <Spellbook
+            owner={owner}
+            mine={mine}
+            busy={room.battles.some((b) => b.phase === "active")}
+            save={(args) => act("prepare", args, "Магия подготовлена")}
+          />
+          {bag.antitoxinUntil && <Antitoxin until={bag.antitoxinUntil} />}
+          <Loadout
+            owner={owner}
+            catalog={room.catalog}
+            chosen={chosen}
+            select={select}
+          />
+        </section>
+        {nowMaster && (
+          <button className="primary issueItem" onClick={() => showModal("")}>
+            <Gift />
+            Выдать предмет
+          </button>
+        )}
+        <Money member={owner} selected={chosen} select={select} />
+        <section>
+          <h2>
+            <Backpack />
+            Рюкзак
+          </h2>
+          <div className="filters">
+            {Object.entries({ all: "Всё", ...kinds }).map(([key, title]) => (
               <button
-                className="loot"
-                key={i.id}
-                data-item={i.id}
-                aria-pressed={chosen === i.id}
-                onClick={() => select(i.id)}
+                key={key}
+                aria-pressed={category === key}
+                onClick={() => group(key)}
               >
-                <Icon item={i} />
-                <span>
-                  {i.name}
-                  <small>
-                    {bag.equipped.includes(i.id)
-                      ? "Экипировано"
-                      : (i.source ?? kinds[i.kind])}
-                  </small>
-                </span>
-                <b key={bag.items[i.id]}>× {bag.items[i.id]}</b>
+                {title}
               </button>
             ))}
-            {!available.length && <p>В этой категории пока пусто.</p>}
-          </section>
-        </div>
-        {nowMaster ? (
-          modal !== null && (
-            <MasterItem
-              initial={modal}
-              owner={owner}
-              room={room}
-              act={act}
-              close={() => {
-                showModal(null);
-                pick("");
-              }}
-            />
-          )
-        ) : (
-          <div ref={operations} className="pile operations">
-            {item || isCoin(chosen) ? (
-              <section key={chosen}>
-                <h2>
-                  {item ? <Icon item={item} /> : <Coins />}
-                  {name} × {qty}
-                </h2>
-                <p>
-                  {item
-                    ? properties(item)
-                    : "Перевод без размена. Кошелёк общий для всех кампаний героя."}
-                </p>
-                {item && ["weapon", "armor"].includes(item.kind) && (
-                  <>
-                    <p className="gearRules">
-                      {proficiency(h, bag, item).info}
-                    </p>
-                  </>
-                )}
-                {item && <p>{item.source ?? "Базовый каталог · 5e"}</p>}
-                {item &&
-                  mine &&
-                  active &&
-                  (["weapon", "armor"].includes(item.kind) ? (
-                    <>
-                      <button
-                        className="primary"
-                        onClick={() =>
-                          act(
-                            equipped ? "unequip" : "equip",
-                            { item: chosen },
-                            equipped ? "Снаряжение снято" : "Снаряжение надето",
-                          )
-                        }
-                      >
-                        {equipped ? "Снять" : "Экипировать"}
-                      </button>
-                      {item.twoHanded && <p>Двуручное оружие снимает щит.</p>}
-                    </>
-                  ) : !item.usable ? (
-                    <p>Хранится в рюкзаке. Можно передать.</p>
-                  ) : room.battles.some((b) => b.phase === "active") ? (
-                    <p>В бою применяйте вещи из карточки хода.</p>
-                  ) : (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const target = room.members.find(
-                          (m) => m.userId === throwAt,
-                        );
-                        act(
-                          "use",
-                          {
-                            item: chosen,
-                            userId: throwAt,
-                            characterId: target?.character.id,
-                          },
-                          (item.dice
-                            ? "Запрос отправлен мастеру"
-                            : throwAt === uid
-                              ? "Применено"
-                              : "Бросок союзнику") +
-                            " · " +
-                            name,
-                        );
-                      }}
-                    >
-                      {item.kind === "potion" && (
-                        <label>
-                          Применить к
-                          <select
-                            value={throwAt}
-                            onChange={(e) => aim(e.target.value)}
-                          >
-                            {room.members
-                              .filter((m) => m.active)
-                              .map((m) => (
-                                <option key={m.userId} value={m.userId}>
-                                  {m.userId === uid
-                                    ? "Себе"
-                                    : fullName(m.character)}
-                                </option>
-                              ))}
-                          </select>
-                        </label>
-                      )}
-                      {item.dice && <p>Мастер введёт сумму {item.dice}к4.</p>}
-                      <button className="primary">
-                        {throwAt === uid ? "Применить" : "Бросить союзнику"}
-                      </button>
-                    </form>
-                  ))}
-                {!nowMaster && active && destination && qty > 0 && (
-                  <form
-                    key={"move" + chosen}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!confirmTransfer(waived)) return;
-                      act(
-                        "transfer",
-                        {
-                          resetConfirmed: waived,
-                          item: chosen,
-                          userId: destination.userId,
-                          characterId: destination.character.id,
-                          take,
-                          battleRevision: room.battles.find(
-                            (x) => x.phase === "active",
-                          )?.revision,
-                          qty: Number(
-                            new FormData(e.currentTarget).get("transferQty"),
-                          ),
-                        },
-                        destination.active
-                          ? "Передано · " + name
-                          : "Запрос отправлен мастеру",
-                      );
-                    }}
-                  >
-                    <h3>{take ? "Забрать у неактивного героя" : "Обмен"}</h3>
-                    {item?.kind === "potion" &&
-                      room.battles.some((b) => b.phase === "active") && (
-                        <p>Передача зелья расходует действие текущего хода.</p>
-                      )}
-                    {!take && (
-                      <>
-                        <h3>Кому</h3>
-                        <Recipients
-                          members={others}
-                          selected={destination.userId}
-                          pick={target}
-                        />
-                      </>
-                    )}
-                    <label>
-                      Количество
-                      <input
-                        name="transferQty"
-                        type="number"
-                        defaultValue={1}
-                        min={1}
-                        max={qty}
-                        required
-                      />
-                    </label>
-                    {!destination.active && (
-                      <p>У мастера будет 20 секунд на подтверждение.</p>
-                    )}
-                    <button
-                      className="primary"
-                      disabled={room.trades.length > 0}
-                    >
-                      {take
-                        ? isCoin(chosen)
-                          ? "Запросить монеты"
-                          : "Запросить предмет"
-                        : "Передать"}
-                      <ArrowRight />
-                    </button>
-                  </form>
-                )}
-              </section>
-            ) : (
-              !nowMaster && (
-                <section>
-                  <h2>
-                    <HandCoins />
-                    Действия
-                  </h2>
-                  <p>
-                    {take
-                      ? "Выберите предмет или монеты, чтобы запросить их у мастера."
-                      : "Выберите вещь в рюкзаке или монеты в кошельке."}
-                  </p>
-                </section>
-              )
-            )}
           </div>
+          {available.map((i) => (
+            <button
+              className="loot"
+              key={i.id}
+              data-item={i.id}
+              aria-pressed={chosen === i.id}
+              onClick={() => select(i.id)}
+            >
+              <Icon item={i} />
+              <span>
+                {i.name}
+                <small>
+                  {bag.equipped.includes(i.id)
+                    ? "Экипировано"
+                    : (i.source ?? kinds[i.kind])}
+                </small>
+              </span>
+              <b key={bag.items[i.id]}>× {bag.items[i.id]}</b>
+            </button>
+          ))}
+          {!available.length && <p>В этой категории пока пусто.</p>}
+        </section>
+        {modal !== null && (
+          <InventoryItem
+            room={room}
+            owner={owner}
+            uid={uid}
+            initial={modal}
+            act={act}
+            close={() => showModal(null)}
+          />
         )}
       </div>
     </>
@@ -637,7 +429,8 @@ function Recipients({
 }
 
 type ItemMode = "catalog" | "view" | "grant" | "remove" | "transfer";
-function MasterItem({
+function InventoryItem({
+  uid,
   room,
   owner,
   initial,
@@ -646,6 +439,7 @@ function MasterItem({
 }: {
   room: Room;
   owner: Member;
+  uid: string;
   initial: string;
   close: () => void;
   act: (op: string, data: Record<string, unknown>, note: string) => void;
@@ -659,12 +453,27 @@ function MasterItem({
   const waived = !!bag.waivers?.includes(asset);
   const item = room.catalog.find((i) => i.id === asset);
   const others = room.members.filter((m) => m.userId !== owner.userId);
-  const to = others.find((m) => m.character.id === recipient);
+  const master = room.role === "master",
+    mine = owner.userId === uid,
+    take = !master && !mine;
+  const active = !!room.members.find((m) => m.userId === uid)?.active;
+  const to = take ? owner : others.find((m) => m.character.id === recipient);
+  const equipped = bag.equipped.includes(asset);
+  const [throwAt, aim] = useState(uid);
+  const battle = room.battles.find((b) => b.phase === "active");
+  const perform: typeof act = (...args) => {
+    act(...args);
+    close();
+  };
   const name = itemName(room, asset);
   const action = {
     grant: "Выдать",
     remove: "Изъять",
-    transfer: "Передать",
+    transfer: take
+      ? isCoin(asset)
+        ? "Запросить монеты"
+        : "Запросить предмет"
+      : "Передать",
     view: "Предмет",
     catalog: "Выдать предмет",
   }[step];
@@ -685,7 +494,7 @@ function MasterItem({
             go("grant");
           }}
         />
-      ) : !item && !isCoin(asset) ? (
+      ) : (!item && !isCoin(asset)) || (!master && !isCoin(asset) && !held) ? (
         <p>Предмет больше недоступен.</p>
       ) : (
         <>
@@ -708,7 +517,93 @@ function MasterItem({
               <p>{proficiency(h, bag, item).info}</p>
             )}
           </div>
-          {step === "view" ? (
+          {step === "view" && !master ? (
+            <div className="playerItem">
+              {item &&
+                mine &&
+                active &&
+                (["weapon", "armor"].includes(item.kind) ? (
+                  <>
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        perform(
+                          equipped ? "unequip" : "equip",
+                          { item: asset },
+                          equipped ? "Снаряжение снято" : "Снаряжение надето",
+                        )
+                      }
+                    >
+                      {equipped ? "Снять" : "Экипировать"}
+                    </button>
+                    {item.twoHanded && <p>Двуручное оружие снимает щит.</p>}
+                  </>
+                ) : !item.usable ? (
+                  <p>Хранится в рюкзаке. Можно передать.</p>
+                ) : battle ? (
+                  <p>В бою применяйте вещи из карточки хода.</p>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const target = room.members.find(
+                        (m) => m.userId === throwAt,
+                      );
+                      perform(
+                        "use",
+                        {
+                          item: asset,
+                          userId: throwAt,
+                          characterId: target?.character.id,
+                        },
+                        (item.dice
+                          ? "Запрос отправлен мастеру"
+                          : throwAt === uid
+                            ? "Применено"
+                            : "Бросок союзнику") +
+                          " · " +
+                          name,
+                      );
+                    }}
+                  >
+                    {item.kind === "potion" && (
+                      <label>
+                        Применить к
+                        <select
+                          value={throwAt}
+                          onChange={(e) => aim(e.target.value)}
+                        >
+                          {room.members
+                            .filter((m) => m.active)
+                            .map((m) => (
+                              <option key={m.userId} value={m.userId}>
+                                {m.userId === uid
+                                  ? "Себе"
+                                  : fullName(m.character)}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    )}
+                    {item.dice && <p>Мастер введёт сумму {item.dice}к4.</p>}
+                    <button className="primary">
+                      {throwAt === uid ? "Применить" : "Бросить союзнику"}
+                    </button>
+                  </form>
+                ))}
+
+              {active && !!held && (take || others.length > 0) && (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => go("transfer")}
+                >
+                  {take ? "Запросить у мастера" : "Передать"}
+                  <ArrowRight />
+                </button>
+              )}
+            </div>
+          ) : step === "view" ? (
             <>
               {item && ["weapon", "armor"].includes(item.kind) && (
                 <button
@@ -761,20 +656,23 @@ function MasterItem({
                   act(
                     step,
                     {
-                      fromUserId: owner.userId,
-                      fromCharacterId: h.id,
+                      ...(master
+                        ? { fromUserId: owner.userId, fromCharacterId: h.id }
+                        : { take, battleRevision: battle?.revision }),
                       userId: to.userId,
                       characterId: to.character.id,
                       item: asset,
                       qty,
                       resetConfirmed: waived,
                     },
-                    "Передано · " +
-                      name +
-                      " × " +
-                      qty +
-                      " → " +
-                      fullName(to.character),
+                    !master && !to.active
+                      ? "Запрос отправлен мастеру"
+                      : "Передано · " +
+                          name +
+                          " × " +
+                          qty +
+                          " → " +
+                          fullName(to.character),
                   );
                 } else
                   act(
@@ -800,7 +698,13 @@ function MasterItem({
                   Другой предмет
                 </button>
               )}
-              {step === "transfer" && (
+              {step === "transfer" &&
+                !master &&
+                item?.kind === "potion" &&
+                battle && (
+                  <p>Передача зелья расходует действие текущего хода.</p>
+                )}
+              {step === "transfer" && !take && (
                 <>
                   <h3>Кому</h3>
                   <Recipients
@@ -823,6 +727,9 @@ function MasterItem({
                   defaultValue="1"
                 />
               </label>
+              {!master && to && !to.active && (
+                <p>У мастера будет 20 секунд на подтверждение.</p>
+              )}
               {step !== "transfer" && (
                 <label>
                   Причина (необязательно)
@@ -836,7 +743,12 @@ function MasterItem({
               <div className="row">
                 <button
                   className="primary"
-                  disabled={step === "transfer" && !to}
+                  disabled={
+                    step === "transfer" &&
+                    (!to ||
+                      held < 1 ||
+                      (!master && (!active || room.trades.length > 0)))
+                  }
                 >
                   {action}
                 </button>
