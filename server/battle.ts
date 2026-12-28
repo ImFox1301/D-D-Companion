@@ -161,6 +161,7 @@ export async function battleService(
                   phase: b.phase,
                   location: b.location,
                   announced: true,
+                  onEntry: b.onEntry,
                   requires,
                   monsters: [],
                   fighters: [],
@@ -298,11 +299,17 @@ export async function battleService(
       );
       return [];
     }
+    const waitingForEntry =
+      op === "start" &&
+      b.phase === "draft" &&
+      !!b.location &&
+      !members.some((m) => local(m, b) && m.active && !m.dead && m.hp);
+    if (waitingForEntry) op = "announce";
     if (op === "announce" || (op === "withdraw" && b.phase === "draft")) {
       owner();
       check(
         b.phase === "draft" &&
-          b.requires &&
+          (b.requires || waitingForEntry || b.onEntry) &&
           !!b.announced === (op === "withdraw"),
         "Состояние события изменилось",
         409,
@@ -314,7 +321,14 @@ export async function battleService(
           409,
         );
         b.announced = true;
-      } else delete b.announced;
+        if (waitingForEntry) {
+          check(gate.ready(b), "Условия запуска ещё не выполнены", 409);
+          b.onEntry = true;
+        }
+      } else {
+        delete b.announced;
+        delete b.onEntry;
+      }
       b.revision++;
       await q("UPDATE battles SET data=$1 WHERE room=$2 AND id=$3", [
         JSON.stringify(b),
@@ -528,6 +542,7 @@ export async function battleService(
         note = "Изменён состав боя · " + b.title;
       } else {
         delete b.announced;
+        delete b.onEntry;
         b.phase = "active";
         b.round = 1;
         begin();

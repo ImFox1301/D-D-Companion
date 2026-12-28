@@ -70,6 +70,7 @@ export type Battle = import("./checks").Gate & {
   monsters: string[];
   auto?: boolean;
   announced?: boolean;
+  onEntry?: boolean;
   exclude?: string[];
   fighters: Fighter[];
   opening?: "heroes" | "monsters" | "outcome" | "none";

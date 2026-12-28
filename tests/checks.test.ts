@@ -483,7 +483,8 @@ it("проверяет права и броски, показывает част
       id: second,
       spec: { ...spec, private: false, formula: "1к20", mode: "group" },
     });
-    await act(master, "start", {}, 400);
+    await act(master, "start");
+    await act(master, "reset");
     await act(master, "start", { heroId: a.h.id });
     const order = { from: second, to: id, previous: [id, second] };
     await run(a, "orderEvents", order, 403);
@@ -946,18 +947,127 @@ it("проверяет цепочки событий, ход боя, откат 
       after: inspect,
       outcome: "success",
     });
+    await run(
+      master,
+      "place",
+      { op: "save", path: house, name: house, parent: secret },
+      400,
+    );
+    const detached = await run(master, "place", {
+      op: "save",
+      path: basement,
+      name: "Подвал",
+      parent: "",
+    });
+    expect(detached.places.map((p: any) => p.path)).toContain(
+      "Подвал › Тайник",
+    );
+    expect(detached.challenges[0].location).toBe("Подвал");
+    await run(master, "place", {
+      op: "save",
+      path: "Подвал",
+      parent: house,
+      name: "Подвал",
+      description: "Тёмный подвал",
+      note: "Только ведущему",
+    });
     const walk = (path: string, status = 200) =>
       run(a, "place", { op: "move", path }, status);
     const toggle = (path: string, active: boolean, status = 200) =>
       run(master, "place", { op: "toggle", path, active }, status);
+    const privateId = randomUUID(),
+      sharedId = randomUUID(),
+      ambushId = randomUUID();
+    for (const id of [privateId, sharedId]) {
+      await act(id, "save", {
+        spec: {
+          ...spec,
+          private: id === privateId,
+          location: basement,
+          success: { text: "Путь свободен", hp: 0, items: [] },
+          failure: { text: "", hp: 0, items: [] },
+        },
+      });
+      await act(id, "start");
+    }
+    expect((await run(a, "read")).challenges).toHaveLength(0);
     await walk(house, 403);
     await toggle(basement, true, 400);
     await toggle(house, true);
     await walk(basement, 403);
     await walk(house);
     await walk(basement);
+    const opened = (await run(a, "read")).challenges;
+    expect(
+      opened.find((c: any) => c.id === sharedId).participants,
+    ).toHaveLength(1);
+    const claim = {
+      op: "rollSelf",
+      heroId: a.h.id,
+      id: privateId,
+      revision: opened.find((c: any) => c.id === privateId).revision,
+    };
+    await run(a, "check", { ...claim, heroId: b.h.id }, 403);
+    const result = await run(a, "check", claim);
+    expect(result.challenges.find((c: any) => c.id === privateId).phase).toBe(
+      "done",
+    );
+    expect(result.eventNotes).toBeUndefined();
+    await run(a, "check", claim, 409);
+    await act(privateId, "cancel");
+    await act(sharedId, "delete");
+    await walk(house);
+    await run(master, "battle", {
+      op: "save",
+      id: ambushId,
+      location: basement,
+      title: "В подвале",
+      monsters: ["wolf"],
+    });
+    const armed = await run(master, "battle", {
+      op: "start",
+      id: ambushId,
+      revision: 0,
+    });
+    expect(armed.battles[0].onEntry).toBe(true);
+    expect((await run(a, "read")).battles).toHaveLength(0);
+    const inBattle = await walk(basement);
+    expect(inBattle.battles[0].phase).toBe("active");
+    expect(inBattle.battles[0].fighters).toHaveLength(2);
+    await run(master, "battle", {
+      op: "delete",
+      id: ambushId,
+      revision: inBattle.battles[0].revision,
+    });
     await walk(secret, 403);
     const started = await act(inspect, "start");
+    const changePlace = {
+      op: "event",
+      kind: "check",
+      id: inspect,
+      from: basement,
+      path: house,
+      phase: "active",
+      revision: started.challenges[0].revision,
+    };
+    await run(a, "place", changePlace, 403);
+    await run(master, "place", changePlace, 400);
+    const shifted = await run(master, "place", {
+      ...changePlace,
+      withParty: true,
+    });
+    expect(shifted.members.find((m: any) => m.userId === a.uid).place).toBe(
+      house,
+    );
+    expect(shifted.challenges[0].location).toBe(house);
+    await run(master, "place", { ...changePlace, withParty: true }, 409);
+    await run(master, "place", {
+      ...changePlace,
+      from: house,
+      path: basement,
+      revision: shifted.challenges[0].revision,
+      withParty: true,
+    });
     expect(started.eventNotes[inspect]).toBe("Секрет ведущего");
     expect(started.challenges[0].participants).toHaveLength(1);
     const view = JSON.stringify(await run(a, "read"));
@@ -1283,6 +1393,21 @@ it("проверяет цепочки событий, ход боя, откат 
     await step("end");
     await step("end");
     await step("undo", {}, a, 403);
+    for (const path of ["Дом", "Поле"]) {
+      const shifted = await run(master, "place", {
+        op: "event",
+        kind: "battle",
+        id: battle.id,
+        from: battle.location,
+        path,
+        phase: "active",
+        revision: battle.revision,
+        withParty: true,
+      });
+      battle = shifted.battles[0];
+      expect(battle.location).toBe(path);
+      expect((await run(a, "read")).battles[0].id).toBe(battle.id);
+    }
     await run(master, "place", { op: "save", path: "Поле", name: "Поляна" });
     await step("undo");
     expect(battle.location).toBe("Поляна");

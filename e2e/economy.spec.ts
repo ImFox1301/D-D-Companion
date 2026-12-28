@@ -279,9 +279,53 @@ test("Вложенные локации, переходы и личные зам
     await button(master, "Активировать").click();
     await button(player, "Дом").click();
     await expect(player.locator(".mapPanel")).not.toContainText("Тайный план");
+    await button(master, "Добавить событие · Дом › Подвал").click();
+    await field(master, "title").fill("Тайная надпись");
+    await button(master, "Частная").click();
+    await button(master, "Сохранить черновик").click();
+    await button(master, "Начать").click();
+    await expect(master.getByText(/Ожидаем активного героя/)).toBeVisible();
+    await expect(player.getByText(/Тайная надпись/)).toHaveCount(0);
     await button(player, "Подвал").click();
+    await button(player, /Идёт проверка/).click();
+    await button(player, "Пройти проверку").click();
+    await expect(master.locator(".scene")).toHaveCount(0);
+    await expect(button(player, "Пройти проверку")).toHaveCount(0);
+    await button(player, "Обзор").click();
     await expect(player.locator(".mapPanel")).toContainText("Здесь темно");
     const cellar = master.locator('[data-place="дом › подвал"]');
+    await expect(cellar.locator(".placeParty")).toContainText("Эрик");
+    const home = master.locator('[data-place="дом"]');
+    const heading = home.locator(":scope > .placeHead .placeName");
+    await heading.click();
+    await expect(cellar).toBeHidden();
+    await heading.click();
+    await expect(cellar).toBeVisible();
+    if (test.info().project.name === "mobile") {
+      await home.evaluate((n) =>
+        n.scrollIntoView({ block: "center", behavior: "instant" }),
+      );
+      const grip = await cellar.locator(".touchGrip").boundingBox();
+      const dest = await heading.boundingBox();
+      const session = await master.context().newCDPSession(master);
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: grip!.x + 8, y: grip!.y + 10 }],
+      });
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: dest!.x + 30, y: dest!.y + 20 }],
+      });
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await session.detach();
+    } else await cellar.locator(".placeParty [data-hero]").dragTo(heading);
+    await expect(home.locator(":scope > .placeParty")).toContainText("Эрик");
+    await home
+      .locator(":scope > .placeParty [data-hero]")
+      .dragTo(cellar.locator(".placeName"));
     await expect(cellar.locator(".placeParty")).toContainText("Эрик");
     await button(master, "Добавить событие · Дом › Подвал").click();
     await expect(master.getByPlaceholder("Вне локации")).toHaveValue(
@@ -293,10 +337,30 @@ test("Вложенные локации, переходы и личные зам
       .getByLabel("Комментарий мастера")
       .fill("Ключ в стене");
     await button(master, "Сохранить черновик").click();
+    await button(master, "Диаграмма").click();
+    const graph = master.locator("dialog.campaignMap");
+    await expect(graph).toContainText("Ищем тайник");
+    await graph.getByRole("button", { name: "Локации", exact: true }).click();
+    await graph.getByRole("button", { name: /Ищем тайник/ }).click();
+    await expect(graph).toBeHidden();
+    await button(master, "Перенести").click();
+    await master.getByLabel("Куда перенести событие").selectOption("Дом");
+    await expect(home.locator(":scope > .placeList .scene")).toHaveCount(1);
+    await button(master, "Перенести").click();
+    await master
+      .getByLabel("Куда перенести событие")
+      .selectOption("Дом › Подвал");
+    await expect(cellar.locator(".scene")).toHaveCount(1);
     await button(master, "Настроить условия").click();
     await expect(
       master.locator(".scene").getByLabel("Завершённое событие"),
     ).toBeVisible();
+    await expect(
+      master
+        .locator(".scene")
+        .getByLabel("Завершённое событие")
+        .locator("option"),
+    ).toHaveCount(1);
     await master
       .locator(".scene")
       .getByRole("button", { name: "Закрыть" })
@@ -318,9 +382,14 @@ test("Вложенные локации, переходы и личные зам
     await button(master, "Порядок подлокаций").click();
     await button(master, "Выше · Кухня").click();
     await expect(master.locator(".sequenceRow").first()).toContainText("Кухня");
+    await button(master, "Изменить локацию · Дом › Кухня").click();
+    await panel.getByLabel("Родительская локация").selectOption("Дом › Погреб");
+    await button(master, "Сохранить локацию").click();
     master.once("dialog", (d) => d.accept());
-    await button(master, "Удалить локацию · Дом › Кухня").click();
-    await expect(master.locator('[data-place="дом › кухня"]')).toHaveCount(0);
+    await button(master, "Удалить локацию · Дом › Погреб › Кухня").click();
+    await expect(
+      master.locator('[data-place="дом › погреб › кухня"]'),
+    ).toHaveCount(0);
     await button(player, "Дом").click();
     await expect(player.getByText(/Ищем тайник/)).toHaveCount(0);
     await button(master, "Активна · отключить").click();

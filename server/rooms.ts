@@ -661,6 +661,51 @@ export async function roomService(
       return room(uid, { action: "read", roomId: id });
     }
     check(a !== "battle" || visible, "Нет доступа", 403);
+    // Resolve only the stored encounter, never a command supplied by the arriving player.
+    if (
+      visible &&
+      !fighting &&
+      ((a === "place" && b.op === "move") || a === "join" || a === "approve")
+    ) {
+      const arrivals = await q(
+        "SELECT data FROM battles WHERE room=$1 AND data->>'phase'='draft' AND data->>'onEntry'='true' ORDER BY created",
+        [id],
+      );
+      if (arrivals.length) {
+        const triggers = await gates(q, id, members, inventory.catalog);
+        for (const { data: draft } of arrivals) {
+          if (
+            !triggers.ready(draft) ||
+            !members.some(
+              (m) =>
+                m.active &&
+                !m.dead &&
+                m.hp &&
+                local(m, draft) &&
+                !draft.exclude?.includes(m.character.id),
+            )
+          )
+            continue;
+          if (
+            draft.opening === "outcome" &&
+            !["success", "failure"].includes(triggers.result(draft.after))
+          )
+            continue;
+          await room(
+            r.master,
+            {
+              action: "battle",
+              op: "start",
+              roomId: id,
+              id: draft.id,
+              revision: draft.revision,
+            },
+            true,
+          );
+          return room(uid, { action: "read", roomId: id });
+        }
+      }
+    }
     const battles = visible
       ? await battle(
           id,
@@ -687,6 +732,19 @@ export async function roomService(
           a === "check" ? b : undefined,
         )
       : [];
+    if (
+      a === "check" &&
+      b.op === "rollSelf" &&
+      challenges.some((c) => c.id === b.id && c.free && c.private)
+    ) {
+      await room(r.master, {
+        action: "check",
+        op: "finish",
+        roomId: id,
+        id: b.id,
+      });
+      return room(uid, { action: "read", roomId: id });
+    }
     if (
       (a === "battle" || a === "check") &&
       ["finish", "close"].includes(b.op)
@@ -716,7 +774,8 @@ export async function roomService(
             draft.requires &&
             draft.tool !== draft.requires &&
             !gatesNow.ready(draft)) ||
-          (!draft.private &&
+          (!draft.location &&
+            !draft.private &&
             (!draft.requires || draft.either) &&
             !fresh.members.some(
               (m: any) => m.active && !m.dead && local(m, draft),
@@ -740,14 +799,18 @@ export async function roomService(
       for (const draft of fresh.battles as import("../src/battle.js").Battle[]) {
         if (!triggered(draft) || !gatesNow.ready(draft)) continue;
         if (
-          !fresh.members.some(
-            (m: any) =>
-              m.active &&
-              local(m, draft) &&
-              m.hp &&
-              !m.dead &&
-              !draft.exclude?.includes(m.character.id),
-          ) ||
+          ((!draft.location ||
+            fresh.members.some(
+              (m: any) => local(m, draft) && m.active && m.hp && !m.dead,
+            )) &&
+            !fresh.members.some(
+              (m: any) =>
+                m.active &&
+                local(m, draft) &&
+                m.hp &&
+                !m.dead &&
+                !draft.exclude?.includes(m.character.id),
+            )) ||
           (draft.opening === "outcome" &&
             !["success", "failure"].includes(gatesNow.result(draft.after)))
         ) {

@@ -78,6 +78,7 @@ export type Attempt = {
 };
 export type Challenge = Spec & {
   queued?: boolean;
+  free?: boolean;
   attempts?: Attempt[];
   token?: string;
   revision?: number;

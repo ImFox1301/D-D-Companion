@@ -26,7 +26,7 @@ export function Gates({
   label?: string;
 }) {
   const events = [...room.challenges, ...room.battles].filter(
-    (e) => e.id !== id && e.phase !== "cancelled",
+    (e) => e.id !== id && (e.phase === "draft" || e.phase === "active"),
   );
   const source = room.challenges.find((c) => c.id === value.after);
   return (
@@ -42,6 +42,11 @@ export function Gates({
           onChange={(e) => change({ after: e.target.value, outcome: "" })}
         >
           <option value="">Не требуется</option>
+          {value.after && !events.some((e) => e.id === value.after) && (
+            <option hidden disabled value={value.after}>
+              Сохранённое условие
+            </option>
+          )}
           {events.map((c) => (
             <option key={c.id} value={c.id}>
               {c.location ? c.location + " · " : ""}

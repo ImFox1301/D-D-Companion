@@ -1,3 +1,4 @@
+import { canJoin, sharedLineup } from "./checks.js";
 import type { Query } from "./accounts.js";
 import {
   adjacent,
@@ -184,7 +185,58 @@ export async function locations(
   if (cmd.action === "place") {
     const path = field(cmd.path, 512);
     const target = find(path);
-    if (cmd.op === "move") {
+    if (cmd.op === "event") {
+      ensure(master, "Только для мастера", 403);
+      ensure(!path || target?.path === path, "Локация уже изменилась", 409);
+      const combat = cmd.kind === "battle";
+      ensure(combat || cmd.kind === "check");
+      const table = combat ? "battles" : "challenges";
+      const [row] = await q(
+        `SELECT data FROM ${table} WHERE room=$1 AND id=$2 FOR UPDATE`,
+        [id, cmd.id],
+      );
+      const event = row?.data;
+      ensure(
+        event &&
+          ["draft", "active"].includes(event.phase) &&
+          event.phase === cmd.phase &&
+          (event.revision ?? 0) === cmd.revision &&
+          locationKey(event.location) === locationKey(field(cmd.from, 512)),
+        "Событие уже изменилось",
+        409,
+      );
+      if (event.phase === "active") {
+        ensure(cmd.withParty === true, "Подтвердите перенос участников");
+        if (target && !target.active)
+          await toggle(find(target.path.split(separator)[0])!, true);
+        const heroes = combat
+          ? event.fighters.filter((f: any) => f.user)
+          : sharedLineup(event)
+            ? (
+                await q(
+                  "SELECT v.hero AS id,v.place,v.bag FROM vitality v JOIN seats s ON s.room=v.room AND s.hero=v.hero WHERE s.room=$1 AND s.state='joined' AND s.active AND NOT v.dead",
+                  [id],
+                )
+              ).filter((m) => canJoin(event, { place: m.place, bag: m.bag }))
+            : event.participants;
+        await q(
+          "UPDATE vitality SET place=$3 WHERE room=$1 AND hero=ANY($2::uuid[])",
+          [id, heroes.map((h: any) => h.id), path],
+        );
+        if (combat)
+          await q(
+            "UPDATE battle_steps SET previous=jsonb_set(previous,'{location}',to_jsonb($2::text)) WHERE battle=$1",
+            [event.id, path],
+          );
+      }
+      event.location = path;
+      event.revision = (event.revision ?? 0) + 1;
+      await q(`UPDATE ${table} SET data=$3 WHERE room=$1 AND id=$2`, [
+        id,
+        event.id,
+        JSON.stringify(event),
+      ]);
+    } else if (cmd.op === "move") {
       ensure(!path || target);
       if (!master) {
         ensure(
@@ -248,7 +300,17 @@ export async function locations(
       ) {
         ensure(target && target.path === path, "Локация уже изменилась", 409);
         const drop = cmd.op === "delete",
-          parent = parentOf(path);
+          parent =
+            drop || cmd.parent === undefined
+              ? parentOf(path)
+              : field(cmd.parent, 512);
+        const container = find(parent);
+        ensure(!parent || container?.path === parent, "Родитель не найден");
+        ensure(
+          parent !== path && !parent.startsWith(path + separator),
+          "Нельзя перенести локацию внутрь самой себя",
+        );
+        const moving = !drop && parent !== parentOf(path);
         const name = drop ? "" : field(cmd.name, 80);
         ensure(drop || (name && !name.includes("›")), "Проверьте название");
         const next = drop ? parent : (parent ? parent + separator : "") + name;
@@ -265,6 +327,7 @@ export async function locations(
             ensure(dest.length <= 512, "Слишком длинный путь");
             changes.set(p.path, dest);
             p.path = dest;
+            if (moving) p.active = container?.active ?? target.active;
           }
           if (drop) places.splice(places.indexOf(target), 1);
           ensure(
@@ -274,6 +337,14 @@ export async function locations(
             409,
           );
           await remap(q, id, changes);
+          if (moving && container && !container.active) {
+            const fallback =
+              places.find((p) => p.active && !parentOf(p.path))?.path ?? "";
+            await q(
+              "UPDATE vitality SET place=$3 WHERE room=$1 AND place=ANY($2::text[])",
+              [id, [...changes.values()], fallback],
+            );
+          }
           dirty = true;
         }
       }
@@ -287,7 +358,7 @@ export async function locations(
         place.description = field(cmd.description ?? "");
         place.note = field(cmd.note ?? "");
         const condition =
-          (parentOf(path) || place.after) && cmd.after
+          (parentOf(place.path) || place.after) && cmd.after
             ? gate!.clean({ after: cmd.after, outcome: cmd.outcome }, "")
             : {};
         place.after = condition.after;

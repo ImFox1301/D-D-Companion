@@ -50,9 +50,18 @@ export function useOutcomes(uid: string) {
         show({ key: ++sequence.current, data: live.fx });
       for (const check of room.challenges) {
         const old = before.challenges.find((x) => x.id === check.id);
-        if (!old || old.phase !== "active" || check.phase !== "active")
+        if (
+          !old ||
+          old.phase !== "active" ||
+          (check.phase !== "active" && !check.free)
+        )
           continue;
-        for (const p of check.participants) {
+        const fresh =
+          check.free &&
+          (check.attempts?.length ?? 0) > (old.attempts?.length ?? 0)
+            ? check.attempts?.at(-1)?.participants
+            : undefined;
+        for (const p of fresh ?? check.participants) {
           if (
             !p.rolls ||
             old.participants.some((x) => x.id === p.id && x.total !== undefined)
@@ -104,9 +113,11 @@ export function useOutcomes(uid: string) {
   function rolled(room: Room, action: string, params: Record<string, unknown>) {
     if (action === "check" && params.op === "rollSelf") {
       const c = room.challenges.find((x) => x.id === params.id);
-      const p = c?.participants.find(
-        (x) => x.userId === uid && x.id === params.heroId,
-      );
+      const p = (
+        c?.free && c.phase === "active"
+          ? c.attempts?.at(-1)?.participants
+          : c?.participants
+      )?.find((x) => x.userId === uid && x.id === params.heroId);
       if (c && p?.total !== undefined)
         set({
           key: ++sequence.current,

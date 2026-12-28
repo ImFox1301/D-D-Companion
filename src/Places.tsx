@@ -1,3 +1,5 @@
+import { GripVertical } from "lucide-react";
+import { movePointer } from "./PlaceDrag";
 import { useState } from "react";
 import {
   MapPin,
@@ -29,13 +31,32 @@ type Props = {
     after?: () => void,
   ) => Promise<void>;
 };
-export function Party({ room, path }: { room: Room; path: string }) {
+export function Party({
+  room,
+  path,
+  send,
+}: {
+  room: Room;
+  path: string;
+  send?: Props["send"];
+}) {
   return (
     <div className="placeParty">
       {room.members
         .filter((m) => m.place === path)
-        .map(({ character: h, active }) => (
-          <div key={h.id}>
+        .map(({ character: h, active, userId }) => (
+          <div
+            key={h.id}
+            data-hero={userId}
+            onPointerDown={(e) =>
+              send && movePointer(e, { userId }, room, send)
+            }
+          >
+            {send && (
+              <span className="touchGrip" title="Перетащите героя в локацию">
+                <GripVertical />
+              </span>
+            )}
             <Portrait race={h.race} photo={h.photo} />
             <span>
               {fullName(h)}
@@ -56,6 +77,10 @@ export function PlaceForm({
   close,
 }: Props & { edit: Edit; close: () => void }) {
   const { place: p, parent } = edit;
+  const [container, reparent] = useState(parent);
+  const sources = [...room.challenges, ...room.battles].filter(
+    (e) => e.phase === "draft" || e.phase === "active",
+  );
   const [name, set] = useState(p?.path.split(separator).at(-1) ?? ""),
     [note, write] = useState(p?.note ?? ""),
     [description, describe] = useState(p?.description ?? ""),
@@ -72,6 +97,7 @@ export function PlaceForm({
             op: "save",
             create: !p,
             name: name.trim(),
+            parent: container,
             path: p?.path ?? (parent ? parent + separator : "") + name.trim(),
             description,
             note,
@@ -95,6 +121,29 @@ export function PlaceForm({
           onChange={(e) => set(e.target.value)}
         />
       </label>
+      {p && (
+        <label>
+          Родительская локация
+          <select value={container} onChange={(e) => reparent(e.target.value)}>
+            <option value="">Верхний уровень</option>
+            {room.places
+              ?.filter(
+                (v) =>
+                  v.path !== p.path && !v.path.startsWith(p.path + separator),
+              )
+              .map((v) => (
+                <option key={v.path}>{v.path}</option>
+              ))}
+          </select>
+          {container !== parent &&
+            room.places?.some((v) => v.path === container && !v.active) && (
+              <small>
+                Ветка станет неактивной. Герои перейдут в другую активную
+                локацию или за пределы локаций.
+              </small>
+            )}
+        </label>
+      )}
       <label>
         Описание для игроков
         <textarea
@@ -105,7 +154,7 @@ export function PlaceForm({
         />
       </label>
       <MasterNote value={note} change={write} />
-      {(parent || p?.after) && (
+      {(container || p?.after) && (
         <>
           <label>
             Открыть вход после события
@@ -117,14 +166,17 @@ export function PlaceForm({
               }}
             >
               <option value="">Вход свободный</option>
-              {[...room.challenges, ...room.battles]
-                .filter((c) => c.phase !== "cancelled")
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.location && c.location + " · "}
-                    {c.title}
-                  </option>
-                ))}
+              {after && !sources.some((e) => e.id === after) && (
+                <option hidden disabled value={after}>
+                  Сохранённое условие
+                </option>
+              )}
+              {sources.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.location && c.location + " · "}
+                  {c.title}
+                </option>
+              ))}
             </select>
           </label>
           {source && (source.mode === "story" || source.dc != null) && (

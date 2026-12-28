@@ -1,3 +1,5 @@
+import { trackDrag, MoveScene } from "./PlaceDrag";
+import { CampaignMap } from "./CampaignMap";
 import { LocationControls, Party, PlaceForm } from "./Places";
 import { parentOf, separator } from "./rooms";
 import { MasterNote } from "./Gates";
@@ -735,6 +737,8 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
     (m) => m.character.id !== c.targets[0] && ready(room, c, m.character.id),
   );
   const waiting = live && !c.participants.length;
+  const claim =
+    unassigned && !master && candidates.find((m) => m.userId === uid);
   return (
     <section className="challenge" id={"event-" + c.id}>
       {!live && (
@@ -761,7 +765,7 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
               Броски {scores.length} / {active.length}
             </span>
           )}
-          {!master && !self && (
+          {!master && !self && !claim && (
             <span>
               <Eye /> Наблюдение
             </span>
@@ -799,15 +803,24 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
           Нужен предмет · {tool.name} × {amount(c)}
         </p>
       )}
-      {waiting && (
+      {claim && (
+        <button
+          className="primary"
+          onClick={() => act("rollSelf", { heroId: claim.character.id })}
+        >
+          <Dices />
+          Пройти проверку
+        </button>
+      )}
+      {waiting && !claim && (
         <p role="status" className="eventReason">
           {!candidates.length
             ? tool
               ? "Ждём, пока у героя появится нужный предмет."
               : "Ожидаем активного героя."
             : master
-              ? "Выберите исполнителя проверки."
-              : "Мастер выбирает исполнителя."}
+              ? "Любой подходящий игрок может пройти проверку. Вы также можете назначить героя."
+              : "Проверку может пройти герой, выполнивший условия."}
         </p>
       )}
       {attempts.length > 0 && (
@@ -1197,7 +1210,7 @@ function Prepared({
   busy,
 }: Props & { c: Challenge; edit: () => void; busy: boolean }) {
   const [to, set] = useState("");
-  const later = !!(c.requires || c.tool || (c.auto && c.private));
+  const later = !!(c.requires || c.tool || c.private || c.location);
   const selected = ready(room, c, to) ? to : "";
   return (
     <div className="planBody">
@@ -1226,17 +1239,17 @@ function Prepared({
         <p>
           Можно открыть заранее.{" "}
           {c.private
-            ? "Героя можно выбрать после запуска."
-            : "Предмет понадобится для выполнения события."}
+            ? "Первый подходящий игрок может пройти проверку самостоятельно. Или назначьте героя."
+            : c.tool || c.requires
+              ? "Предмет понадобится для выполнения события."
+              : "Герои увидят событие при входе в локацию."}
         </p>
       )}
       {c.private && (
         <label>
           Кто проходит проверку?
           <select value={selected} onChange={(e) => set(e.target.value)}>
-            <option value="">
-              {later ? "Выбрать позже" : "Выберите героя"}
-            </option>
+            <option value="">Любой подходящий герой</option>
             {room.members
               .filter((m) => local(m, c) && m.active && !m.dead)
               .map((m) => (
@@ -1342,9 +1355,8 @@ function Sequence({
   send: Props["send"];
 }) {
   const location = events.length && "place" in events[0];
-  const [over, setOver] = useState("");
+
   const move = (from: string, to: string) => {
-    setOver("");
     if (from !== to && events.some((e) => e.id === from))
       void send(location ? "place" : "orderEvents", {
         ...(location ? { op: "order", path: from } : { from }),
@@ -1359,26 +1371,16 @@ function Sequence({
         изменятся.
       </p>
       {events.map((e, i) => (
-        <div
-          key={e.id}
-          className={"sequenceRow" + (e.id === over ? " over" : "")}
-          onDragOver={(ev) => {
-            ev.preventDefault();
-            setOver(e.id);
-          }}
-          onDrop={(ev) => {
-            ev.preventDefault();
-            move(ev.dataTransfer.getData("text/plain"), e.id);
-          }}
-        >
+        <div key={e.id} className="sequenceRow" data-order={e.id}>
           <span
             className="handle"
-            draggable
-            onDragStart={(ev) => {
-              ev.dataTransfer.setData("text/plain", e.id);
-              ev.dataTransfer.effectAllowed = "move";
+            onPointerDown={(ev) => {
+              const list = ev.currentTarget.closest(".sequence");
+              trackDrag(ev, ".sequenceRow", (dest) => {
+                if (dest.closest(".sequence") === list)
+                  move(e.id, dest.dataset.order!);
+              });
             }}
-            onDragEnd={() => setOver("")}
           >
             <GripVertical />
             {i + 1}
@@ -1451,6 +1453,8 @@ function Quick({ event, props }: { event: Scene; props: Props }) {
 }
 function Place({
   group,
+  children,
+  unfold,
   props,
   edit,
   create,
@@ -1458,6 +1462,8 @@ function Place({
   query,
   partial,
 }: {
+  children?: React.ReactNode;
+  unfold: number;
   partial: boolean;
   group: ReturnType<typeof placesOf>[number];
   props: Props;
@@ -1469,7 +1475,7 @@ function Place({
   const { room, send } = props,
     master = room.role === "master";
   const [fold, setFold] = useState<string | null>(null),
-    [sorting, sort] = useState(false);
+    [sorting, sort] = useState<number | null>(null);
   const live = group.events.filter(isOpen);
   const fighting = room.battles.some((e) => e.phase === "active");
   const checking = room.challenges.some(
@@ -1489,26 +1495,20 @@ function Place({
     ? room.places?.find((p) => locationKey(p.path) === group.key)
     : undefined;
   if (
+    !children &&
     !matches.length &&
     (!master || partial || !locationKey(group.title).includes(query))
   )
     return null;
   const ordering =
-    master && sorting && !partial && !query && matches.length > 1;
-  const stamp = JSON.stringify([query, ...live.map((e) => e.id)]);
+    master && sorting === unfold && !partial && !query && matches.length > 1;
+  const stamp = JSON.stringify([query, unfold]);
   const collapsed = fold === stamp;
   return (
     <section
       className={"place" + (live.length ? " occupied" : "")}
       data-place={group.key}
-      style={
-        info
-          ? {
-              marginInlineStart:
-                Math.min(4, info.path.split(separator).length - 1) * 12,
-            }
-          : undefined
-      }
+      data-destination={master ? (info?.path ?? "") : undefined}
     >
       <div className="placeHead">
         <button
@@ -1527,7 +1527,7 @@ function Place({
               <button
                 aria-pressed={ordering}
                 onClick={() => {
-                  sort(!ordering);
+                  sort(ordering ? null : unfold);
                   setFold(null);
                 }}
               >
@@ -1540,7 +1540,7 @@ function Place({
               title="Добавить событие"
               onClick={() => {
                 setFold(null);
-                sort(false);
+                sort(null);
                 create();
               }}
             >
@@ -1558,7 +1558,7 @@ function Place({
           expand={() => setFold(null)}
         />
       )}
-      {master && <Party room={room} path={info?.path ?? ""} />}
+      {master && <Party room={room} path={info?.path ?? ""} send={send} />}
       {info && !collapsed && <LocationOrder parent={info.path} props={props} />}
       {collapsed && live.length > 0 && (
         <small>Активных событий · {live.length}</small>
@@ -1574,7 +1574,13 @@ function Place({
             : active && !e.participants.length;
           const paused = active && !battle && fighting;
           const running = battle && active;
-          const wait = fighting || (battle && checking);
+          const emptyBattle =
+            battle &&
+            !!e.location &&
+            !room.members.some(
+              (m) => local(m, e) && m.active && !m.dead && m.hp,
+            );
+          const wait = !emptyBattle && (fighting || (battle && checking));
           const params = {
             ...props,
             book,
@@ -1623,16 +1629,19 @@ function Place({
               )}
               {master &&
                 !active &&
+                !e.location &&
                 !room.members.some(
                   (m) => local(m, e) && m.active && !m.dead,
                 ) && (
                   <p className="eventReason">
-                    Здесь нет активных героев. Переместите их через «Локации».
+                    Здесь нет активных героев. Перетащите их сюда или откройте
+                    «Перемещение героев».
                   </p>
                 )}
               {master && !active && (
                 <Quick key={e.revision} event={e} props={props} />
               )}
+              {master && <MoveScene event={e} room={room} send={send} />}
               {master && !active && !battle && e.auto && (
                 <p className="eventReason">
                   Автозапуск · {autoLabel(e.outcome)}
@@ -1653,7 +1662,12 @@ function Place({
                 ) : master ? (
                   <DraftBattle key={e.revision} {...params} b={e} />
                 ) : (
-                  <p>{blocked || "Условие выполнено. Ждём начала боя."}</p>
+                  <p>
+                    {blocked ||
+                      (e.onEntry
+                        ? "Бой начнётся при входе подходящего героя."
+                        : "Условие выполнено. Ждём начала боя.")}
+                  </p>
                 )
               ) : active ? (
                 <Result {...props} c={e} />
@@ -1669,6 +1683,11 @@ function Place({
           );
         })}
       </div>
+      {children && (
+        <div className="subplaces" hidden={collapsed}>
+          {children}
+        </div>
+      )}
     </section>
   );
 }
@@ -1696,7 +1715,10 @@ export function Checks(props: Props) {
   if (master) {
     for (const g of listed)
       if (!groups.some((x) => x.key === g.key)) groups.push(g);
-    if (!groups.some((g) => !g.key) && room.members.some((m) => !m.place))
+    if (
+      !groups.some((g) => !g.key) &&
+      (room.members.length > 0 || room.places?.length)
+    )
       groups.push({ key: "", title: "Вне локации", events: [] });
   }
   const [area, select] = useState<string | null>(null);
@@ -1715,6 +1737,48 @@ export function Checks(props: Props) {
   const visible = groups
     .map((g) => (scoped(g.key) ? g : { ...g, events: g.events.filter(isOpen) }))
     .filter((g) => g.events.length || (master && scoped(g.key)));
+  const [unfold, reveal] = useState(0);
+  const byKey = new Map(visible.map((g) => [g.key, g]));
+  function parentKey(key: string) {
+    const parent = parentOf(key);
+    return parent && byKey.has(parent) ? parent : null;
+  }
+  function branch(group: (typeof visible)[number]): React.ReactNode {
+    const nested = visible
+      .filter((g) => parentKey(g.key) === group.key)
+      .map(branch)
+      .filter(Boolean);
+    if (
+      !nested.length &&
+      filter &&
+      !locationKey(group.title).includes(filter) &&
+      !group.events.some(
+        (e) =>
+          isOpen(e) ||
+          [
+            e.title,
+            sceneType(e)[0],
+            "description" in e ? e.description : "",
+          ].some((v) => locationKey(v).includes(filter)),
+      )
+    )
+      return null;
+    return (
+      <Place
+        key={group.key}
+        group={group}
+        props={props}
+        book={book}
+        partial={!scoped(group.key)}
+        query={filter}
+        edit={edit}
+        unfold={unfold}
+        create={() => edit("new", group.key ? group.title : "")}
+      >
+        {nested.length ? nested : null}
+      </Place>
+    );
+  }
   function edit(id: string, location = "") {
     if (
       editing &&
@@ -1775,6 +1839,30 @@ export function Checks(props: Props) {
               Новое событие
             </button>
           )}
+          <CampaignMap
+            room={room}
+            events={pending}
+            jump={(path, id) => {
+              select(null);
+              search("");
+              reveal((n) => n + 1);
+              requestAnimationFrame(() => {
+                const card =
+                  (id && document.getElementById("scene-" + id)) ||
+                  Array.from(
+                    document.querySelectorAll<HTMLElement>("[data-place]"),
+                  ).find((el) => el.dataset.place === locationKey(path));
+                card?.scrollIntoView({ block: "center", behavior: "smooth" });
+                card?.animate(
+                  [
+                    { outline: "3px solid #d5abff" },
+                    { outline: "3px solid transparent" },
+                  ],
+                  1600,
+                );
+              });
+            }}
+          />
           <button className="addRoot" onClick={() => addPlace(!creating)}>
             <Plus />
             Новая локация
@@ -1880,18 +1968,7 @@ export function Checks(props: Props) {
           </div>
         )}
         <div className="placeGroups">
-          {visible.map((group) => (
-            <Place
-              key={group.key}
-              group={group}
-              props={props}
-              book={book}
-              partial={!scoped(group.key)}
-              query={filter}
-              edit={edit}
-              create={() => edit("new", group.key ? group.title : "")}
-            />
-          ))}
+          {visible.filter((g) => parentKey(g.key) === null).map(branch)}
         </div>
         {filter && <p className="noScenes">Событий не найдено</p>}
       </div>

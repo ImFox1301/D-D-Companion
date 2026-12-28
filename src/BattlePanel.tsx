@@ -459,6 +459,9 @@ export function Builder({
 }
 export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
   const [excluded, set] = useState<string[]>(b.exclude ?? []);
+  const empty =
+    !!b.location &&
+    !room.members.some((m) => local(m, b) && m.active && !m.dead && m.hp);
   return (
     <div className="planBody">
       <p>
@@ -495,7 +498,14 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
           </button>
         )}
       {b.announced && (
-        <p>Событие видно игрокам. Когда условие выполнено, начните бой.</p>
+        <p>
+          {b.onEntry
+            ? "Бой начнётся при входе первого подходящего героя."
+            : "Событие видно игрокам. Когда условие выполнено, начните бой."}
+        </p>
+      )}
+      {empty && !b.announced && (
+        <p>Нажмите «Начать», чтобы подготовить бой к входу героев.</p>
       )}
       <details className="partySelect">
         <summary>
@@ -542,14 +552,16 @@ export function DraftBattle({ room, b, book, send, busy, edit }: Playing) {
           className="primary"
           disabled={
             busy ||
-            !room.members.some(
-              (m) =>
-                local(m, b) &&
-                m.active &&
-                !m.dead &&
-                m.hp &&
-                !excluded.includes(m.character.id),
-            )
+            (empty
+              ? !!b.announced
+              : !room.members.some(
+                  (m) =>
+                    local(m, b) &&
+                    m.active &&
+                    !m.dead &&
+                    m.hp &&
+                    !excluded.includes(m.character.id),
+                ))
           }
           onClick={() =>
             send("battle", {

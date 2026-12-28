@@ -26,6 +26,16 @@ function check(
 ): asserts value {
   if (!value) throw Object.assign(Error(msg), { statusCode: status });
 }
+export function sharedLineup(c: Challenge) {
+  return (
+    c.phase === "active" &&
+    !c.private &&
+    !c.participants.some((p) => p.total !== undefined)
+  );
+}
+export function canJoin(c: Challenge, m: Pick<Member, "place" | "bag">) {
+  return local(m, c) && (!c.tool || m.bag.items[c.tool] >= amount(c));
+}
 export async function checkService(
   q: Query,
   log: (
@@ -83,9 +93,7 @@ export async function checkService(
       return active
         .filter(
           (m) =>
-            local(m, c) &&
-            (!c.private || c.targets.includes(m.character.id)) &&
-            (!c.tool || m.bag.items[c.tool] >= amount(c)),
+            canJoin(c, m) && (!c.private || c.targets.includes(m.character.id)),
         )
         .map((m) => ({
           id: m.character.id,
@@ -103,12 +111,7 @@ export async function checkService(
       ).map((r) => {
         const c = r.data as Challenge;
         // A shared check admits new holders until the first roll fixes the party.
-        if (
-          c.phase === "active" &&
-          !c.private &&
-          !c.participants.some((p) => p.total !== undefined)
-        )
-          c.participants = lineup(c);
+        if (sharedLineup(c)) c.participants = lineup(c);
         for (const p of c.participants) {
           const m = hero(p.id);
           if (m && c.phase === "active" && p.total === undefined)
@@ -366,8 +369,11 @@ export async function checkService(
           const later =
             op === "start" &&
             c.private &&
-            !!(c.tool || c.requires || c.auto) &&
             (cmd.heroId == null || cmd.heroId === "");
+          if (c.private) {
+            c.free = later;
+            if (later) c.targets = [];
+          }
           if (c.private && !later) {
             check(
               typeof cmd.heroId === "string" && hero(cmd.heroId),
@@ -379,7 +385,7 @@ export async function checkService(
           check(
             c.participants.length ||
               later ||
-              (op === "start" && !c.private && c.tool),
+              (op === "start" && !c.private && (c.tool || c.location)),
             c.tool
               ? "У исполнителя нет нужного предмета"
               : "Выберите активных героев для проверки",
@@ -404,6 +410,22 @@ export async function checkService(
             "Проверка закрыта",
             409,
           );
+          if (op === "rollSelf" && c.private && !c.participants.length) {
+            const candidate = hero(cmd.heroId);
+            check(
+              !master && candidate?.userId === uid,
+              "Бросок доступен только своему герою",
+              403,
+            );
+            check(
+              eligible(candidate),
+              "Проверьте локацию и наличие нужных предметов",
+              409,
+            );
+            c.free = true;
+            c.targets = [cmd.heroId];
+            c.participants = lineup(c);
+          }
           const p = c.participants.find((p) => p.id === cmd.heroId);
           check(p && hero(p.id)?.userId === p.userId, "Бросок недоступен", 403);
           check(
@@ -615,21 +637,24 @@ export async function checkService(
               awards,
             });
             delete c.token;
-            c.participants = c.private
-              ? c.participants.map(({ id, userId, name, modifier }) => ({
-                  id,
-                  userId,
-                  name,
-                  modifier,
-                }))
-              : active
-                  .filter((m) => local(m, c!))
-                  .map((m) => ({
-                    id: m.character.id,
-                    userId: m.userId,
-                    name: fullName(m.character),
-                    ...effects(c!, m),
-                  }));
+            if (c.free) c.targets = [];
+            c.participants = c.free
+              ? []
+              : c.private
+                ? c.participants.map(({ id, userId, name, modifier }) => ({
+                    id,
+                    userId,
+                    name,
+                    modifier,
+                  }))
+                : active
+                    .filter((m) => local(m, c!))
+                    .map((m) => ({
+                      id: m.character.id,
+                      userId: m.userId,
+                      name: fullName(m.character),
+                      ...effects(c!, m),
+                    }));
           } else {
             c.result = result;
             c.awards = awards;
@@ -772,6 +797,7 @@ export async function checkService(
         c.revision = (c.revision ?? 0) + 1;
         if (op === "reset") {
           c.phase = "draft";
+          delete c.free;
           if (c.mode === "story") delete c.tool;
           else if (c.requires && !c.tool) c.tool = c.requires;
           c.targets = [];
