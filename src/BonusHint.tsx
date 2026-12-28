@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { labels } from "./monsterActions";
 import type { Monster } from "./battle";
 import "./bonusHint.css";
 
@@ -20,6 +21,7 @@ const descriptions: Record<string, string> = {
     "Измените радиус света или поглотите жизнь существа с 0 ОЗ в пределах 5 футов. При провале спасброска Телосложения СЛ 10 цель погибает, огонёк восстанавливает 3к6 ОЗ.",
 };
 function monsterAction(m: Monster) {
+  if (m.ability) return labels[m.ability] + ". " + m.features.join(" ");
   if (descriptions[m.id]) return descriptions[m.id];
   if (["gnoll", "giant-hyena"].includes(m.id))
     return "Буйство. Если в свой ход опустили ОЗ цели до 0 атакой ближнего боя, можно переместиться на половину скорости и укусить.";
@@ -147,15 +149,15 @@ export function BonusHint({
               {isMonster || editor ? "Бонусное действие" : "Второе дыхание"}
             </strong>
             {editor ? (
-              "Даёт монстру одно бонусное действие в свой ход. Опишите его в поле «Особенности». Мастер отмечает расход в бою и разыгрывает эффект за столом."
+              "Выберите способность из списка. Её можно применить один раз в свой ход отдельно от основного действия."
             ) : isMonster ? (
               <>
                 {monster
                   ? monsterAction(monster)
                   : "Раз в свой ход монстр может использовать особую способность."}
                 <br />
-                Кнопка отмечает расход в журнале. Эффект разыгрывает мастер за
-                столом.
+                Сервер применяет эффект. Расстояния, освещение и укрытия
+                подтверждает мастер.
               </>
             ) : (
               <>

@@ -1,3 +1,4 @@
+import { customAbilities } from "../src/monsterActions.js";
 import type { Monster } from "../src/battle.js";
 import { dice } from "../src/dice.js";
 import { randomUUID } from "node:crypto";
@@ -80,5 +81,9 @@ export function customMonster(m: Monster, existing: Monster[]): Monster {
     attacks,
     sequence,
     bonus: !!m.bonus,
+    ability:
+      m.bonus && m.ability && customAbilities.includes(m.ability)
+        ? m.ability
+        : undefined,
   };
 }

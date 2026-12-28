@@ -44,6 +44,7 @@ export type Participant = {
   story?: string;
   delta?: number;
   spent?: {
+    original?: number;
     qty?: number;
     lots?: { event: string; qty: number }[];
     item: string;

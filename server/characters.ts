@@ -1,3 +1,4 @@
+import { collectItems } from "./inheritance.js";
 import type { FastifyInstance } from "fastify";
 import type { Query, Execute } from "./accounts.js";
 import { randomUUID } from "node:crypto";
@@ -49,6 +50,7 @@ export async function characterService(
       "SELECT room,hero,candidate,state FROM seats WHERE hero=$1 OR candidate=$1 FOR UPDATE",
       [hero.id],
     );
+    const changed = new Set<string>(seats.map((s) => s.room));
     if (body.op === "photo") {
       const photo = body.photo;
       if (photo === null) {
@@ -83,11 +85,12 @@ export async function characterService(
         "Подтвердите удаление",
       );
       const [busy] = await q(
-        `SELECT room FROM battles WHERE data->>'phase'='active' AND data->'fighters' @> $1::jsonb
+        `SELECT room FROM battles WHERE data->>'phase'='active' AND (data->'fighters' @> $1::jsonb OR data->'undo' ? $3)
  UNION ALL SELECT room FROM challenges WHERE data->>'phase'='active' AND (data->'participants' @> $1::jsonb OR data->'attempts' @> $2::jsonb) LIMIT 1`,
         [
           JSON.stringify([{ id: hero.id }]),
           JSON.stringify([{ participants: [{ id: hero.id }] }]),
+          hero.id,
         ],
       );
       ensure(
@@ -119,6 +122,7 @@ export async function characterService(
         "DELETE FROM seats WHERE player=$1 AND hero IS NULL AND candidate IS NULL AND state='pending'",
         [uid],
       );
+      for (const id of await collectItems(q, uid, hero)) changed.add(id);
       await q("DELETE FROM vitality WHERE hero=$1", [hero.id]);
       await q("DELETE FROM characters WHERE id=$1 AND owner=$2", [
         hero.id,
@@ -126,6 +130,6 @@ export async function characterService(
       ]);
       characters.splice(characters.indexOf(hero), 1);
     }
-    return seats.map((s) => s.room as string);
+    return [...changed];
   };
 }

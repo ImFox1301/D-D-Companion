@@ -56,7 +56,13 @@ export type Room = Listing & {
     notes: string;
   }[];
   events: {
-    notice?: { hero: string; op: string; label: string; qty: number };
+    notice?: {
+      from?: string;
+      hero: string;
+      op: string;
+      label: string;
+      qty: number;
+    };
     id: string;
     at: string;
     text: string;

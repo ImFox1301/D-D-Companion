@@ -1,3 +1,4 @@
+import { customAbilities, labels, type Ability } from "./monsterActions";
 import { BonusHint } from "./BonusHint";
 import type { Monster, Attack } from "./battle";
 import { dice } from "./dice";
@@ -224,6 +225,21 @@ export function MonsterEditor({
         </label>
         <BonusHint editor />
       </div>
+      {m.bonus && (
+        <label>
+          Вид бонусного действия
+          <select
+            value={m.ability ?? "dash"}
+            onChange={(e) => patch({ ability: e.target.value as Ability })}
+          >
+            {customAbilities.map((id) => (
+              <option key={id} value={id}>
+                {labels[id]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {m.attacks.map((a, i) => {
         const set = (v: Partial<Attack>) =>
           patch({

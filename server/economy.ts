@@ -1,3 +1,4 @@
+import { originals } from "./inheritance.js";
 import { customMonster, validIcon } from "./custom.js";
 import { spellbook } from "../src/magic.js";
 import { dice } from "../src/dice.js";
@@ -231,8 +232,9 @@ export async function economyService(
       return m;
     };
     for (const m of members) {
-      if (!m.bag) {
-        m.bag = starter(m.character);
+      if (!m.bag?.original) {
+        m.bag ??= starter(m.character);
+        originals(m.character, m.bag);
         await q("UPDATE vitality SET bag=$1 WHERE hero=$2 AND room=$3", [
           JSON.stringify(m.bag),
           m.character.id,
@@ -263,6 +265,8 @@ export async function economyService(
         409,
       );
       if (n < 0 && !isCoin(item)) {
+        if (m.bag.original?.[item])
+          m.bag.original[item] = Math.min(m.bag.original[item], total);
         // Most recent awards are consumed first. A later grant never recreates a spent award.
         const lots = m.bag.finds?.[item] ?? [];
         let debit = -n;

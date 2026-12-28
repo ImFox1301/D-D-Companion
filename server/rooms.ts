@@ -1,3 +1,4 @@
+import { distribute } from "./inheritance.js";
 import { recordStep } from "./battleHistory.js";
 import { throwDice } from "./roll.js";
 import { gates } from "./gates.js";
@@ -98,6 +99,10 @@ export async function roomService(
     "ALTER TABLE vitality ADD COLUMN IF NOT EXISTS dead boolean DEFAULT false",
   );
   const economy = await economyService(q, log);
+  await q(
+    "CREATE TABLE IF NOT EXISTS party_loot(id uuid PRIMARY KEY,room uuid REFERENCES rooms(id),sender uuid,hero_name text,items jsonb)",
+  );
+  await q("CREATE INDEX IF NOT EXISTS pending_loot_room ON party_loot(room)");
   async function expire() {
     const changes = new Set<string>();
     await q("BEGIN");
@@ -492,6 +497,7 @@ export async function roomService(
         }
       }
     }
+    if (["join", "approve", "hp"].includes(a)) await distribute(q, id);
     const own = await seat(uid);
     const visible = master || own?.state === "joined";
     const members = visible
@@ -758,7 +764,10 @@ export async function roomService(
         ]);
       }
     }
-    for (const m of members) delete m.bag.finds;
+    for (const m of members) {
+      delete m.bag.finds;
+      delete m.bag.original;
+    }
     const sessions = visible
       ? await q(
           "SELECT id,started,ended, CASE WHEN $2 OR ended IS NOT NULL THEN summary ELSE '' END AS summary,CASE WHEN $2 THEN notes ELSE '' END AS notes FROM game_sessions WHERE room=$1 ORDER BY started DESC LIMIT 50",

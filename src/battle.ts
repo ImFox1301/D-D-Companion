@@ -8,6 +8,7 @@ export type Attack = {
   type?: string;
 };
 export type Monster = {
+  ability?: import("./monsterActions").Ability;
   icon?: string;
   id: string;
   name: string;
@@ -26,6 +27,15 @@ export type Monster = {
   bonus: boolean;
 };
 export type Fighter = {
+  prone?: boolean;
+  ethereal?: boolean;
+  hiddenFrom?: string[];
+  light?: number;
+  slots?: number[];
+  divine?: number;
+  disengaged?: boolean;
+  dash?: boolean;
+  bonusMove?: { feet: number; toward?: string };
   icon?: string;
   id: string;
   monster?: string;
@@ -53,6 +63,9 @@ export type Battle = import("./checks").Gate & {
   revision: number;
   undoLabel?: string;
   turnMode?: string;
+  moved?: number;
+  knocked?: string;
+  rampage?: boolean;
   monsters: string[];
   auto?: boolean;
   announced?: boolean;
@@ -76,6 +89,7 @@ export type Battle = import("./checks").Gate & {
   actions: string[];
   bonus: boolean;
   pending?: {
+    melee?: boolean;
     target: string;
     formula: string;
     critical: boolean;

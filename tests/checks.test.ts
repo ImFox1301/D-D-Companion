@@ -1,3 +1,4 @@
+import { abilities, charges } from "../src/monsterActions";
 import { spellbook } from "../src/magic";
 import { sheet } from "../src/rules";
 import { starter } from "../src/equipment";
@@ -17,6 +18,318 @@ it("учитывает каждую группу костей и фиксиро�
   for (const s of ["", "2к6++4", "1к0", "0к4", "1к6+1к4x", "1к6-2к6"])
     expect(dice(s)).toBeNull();
 });
+it("для каждого бонусного действия бестиария есть механика и нужные атаки", () => {
+  const monsters = bestiary.filter((m) => m.bonus);
+  expect(monsters.length).toBeGreaterThanOrEqual(21);
+  for (const m of monsters) {
+    const powers = abilities(m);
+    expect(powers.length, m.id).toBeGreaterThan(0);
+    if (powers.includes("dash")) expect(m.id).toBe("spy");
+    const keys = m.attacks.map((a) => a.key);
+    if (powers.includes("rampage")) expect(keys).toContain("Bite");
+    if (charges[m.id]) {
+      const [dc, attack, extra] = charges[m.id];
+      expect(keys, m.id).toEqual(expect.arrayContaining([attack, extra]));
+      expect(m.features.join(" ")).toContain("DC " + dc);
+    }
+  }
+});
+it("применяет способности монстров, проверяет условия и возвращает ресурсы при отмене", async () => {
+  const app = await createApp();
+  try {
+    async function post(
+      cookie: string,
+      path: string,
+      body: object,
+      status = 200,
+    ) {
+      const r = await app.inject({
+        method: "POST",
+        url: "/api/" + path,
+        headers: { cookie },
+        payload: body,
+      });
+      expect(r.statusCode, r.body).toBe(status);
+      return r.json();
+    }
+    async function account(login: string) {
+      const r = await app.inject({
+        method: "POST",
+        url: "/api/register",
+        payload: {
+          login,
+          firstName: login,
+          lastName: "Тест",
+          gender: "other",
+          password: "testing12345",
+          confirm: "testing12345",
+        },
+      });
+      const cookie = "md_session=" + r.cookies[0].value;
+      const { draft } = await post(cookie, "draft", {});
+      const {
+        characters: [h],
+      } = await post(cookie, "characters", {
+        ...initial,
+        firstName: login,
+        lastName: "Тест",
+        revision: draft.revision,
+      });
+      return { h, cookie, uid: r.json().user.id };
+    }
+    const [master, a, b] = await Promise.all(
+      ["owner", "alice", "bob"].map(account),
+    );
+    const { id: roomId } = await post(master.cookie, "rooms", {
+      action: "create",
+      name: "Тест",
+      private: false,
+    });
+    const run = (who: typeof a, action: string, cmd = {}, status = 200) =>
+      post(who.cookie, "rooms", { roomId, action, ...cmd }, status);
+    for (const p of [a, b]) await run(p, "join", { characterId: p.h.id });
+
+    const id = randomUUID();
+    const monsters = [
+      "goblin",
+      "priest",
+      "phase-spider",
+      "will-o-wisp",
+      "tiger",
+      "gnoll",
+      "orc",
+      "spy",
+      "magmin",
+      "shadow",
+      "warhorse",
+    ];
+    await run(master, "battle", { id, op: "save", monsters, title: "Арена" });
+    let fight: Battle = (
+      await run(master, "battle", { id, op: "start", revision: 0, exclude: [] })
+    ).battles[0];
+    async function act(op: string, data = {}, status = 200, user = master) {
+      const res = await run(
+        user,
+        "battle",
+        { op, id, revision: fight.revision, ...data },
+        status,
+      );
+      if (status === 200) fight = res.battles[0];
+    }
+    const now = () => fight.fighters[fight.index];
+    const enemy = (name: string) =>
+      fight.fighters.find((f) => f.monster === name)!;
+    async function turn(name: string) {
+      for (let i = 0; i < fight.fighters.length && now().monster !== name; i++)
+        await act("end");
+      expect(now().monster).toBe(name);
+    }
+    const target = a.h.id;
+    await turn("goblin");
+    await act("bonus", { power: "dash" }, 400);
+    await act("bonus", { power: "hide", confirm: true, roll: 20 }, 403, a);
+    await act("bonus", { power: "hide", confirm: true, roll: 20 });
+    expect(now().hiddenFrom).toContain(target);
+    await act("bonus", { power: "disengage" }, 400);
+    await act("attack", { target, attack: 0, mode: "normal", rolls: [1, 1] });
+    expect(enemy("goblin").hiddenFrom).toBeUndefined();
+    await act("undo");
+    await act("undo");
+    await act("bonus", { power: "disengage" });
+    await act("opportunity", { target, confirm: true }, 400);
+    await act("travel", { feet: 30 });
+    expect(fight.moved).toBe(30);
+    await turn("spy");
+    await act("travel", { feet: 40 }, 400);
+    await act("bonus", { power: "dash" });
+    await act("travel", { feet: 55 });
+    expect(fight.moved).toBe(55);
+    await turn("orc");
+    await act("bonus", { power: "rush", target, confirm: true, feet: 31 }, 400);
+    await act("bonus", { power: "rush", target, confirm: true, feet: 20 });
+    expect(fight.last).toContain("20 фт.");
+    await turn("priest");
+    await act("bonus", { power: "divine", level: 2 });
+    expect(now().slots).toEqual([4, 2, 2]);
+    await act("attack", { target, attack: 0, mode: "normal", rolls: [20] });
+    expect(fight.pending?.formula).toBe("2к6+8к6");
+    await act("undo");
+    await act("undo");
+    expect(now().slots).toBeUndefined();
+    await turn("phase-spider");
+    await act("bonus", { power: "phase" });
+    expect(now().ethereal).toBe(true);
+    await act(
+      "attack",
+      { target, attack: 0, mode: "normal", rolls: [20] },
+      400,
+    );
+    await turn("magmin");
+    await act("bonus", { power: "light" });
+    expect(now().light).toBe(10);
+    await turn("shadow");
+    await act("bonus", { power: "hide", roll: 20 }, 400);
+    await act("bonus", { power: "hide", roll: 20, confirm: true });
+    expect(now().hiddenFrom).toHaveLength(2);
+    await turn("tiger");
+    await act("bonus", { power: "pounce", target }, 400);
+    await act("attack", {
+      target,
+      attack: 1,
+      mode: "normal",
+      rolls: [20],
+      charge: true,
+      save: 1,
+    });
+    expect(fight.knocked).toBe(target);
+    await act("damage", { rolls: [2] });
+    await act("bonus", { power: "pounce", target, rolls: [1, 20] });
+    expect(fight.pending?.name).toBe("Укус");
+    for (let i = 0; i < 3; i++) await act("undo");
+    await turn("gnoll");
+    await act("adjust", { target, delta: 1 - a.h.hp });
+    await act("attack", { target, attack: 0, mode: "normal", rolls: [20] });
+    await act("damage", { rolls: [2] });
+    expect(fight.rampage).toBe(true);
+    await act("bonus", {
+      power: "rampage",
+      target: b.h.id,
+      feet: 15,
+      rolls: [20],
+    });
+    expect(fight.pending?.name).toBe("Укус");
+    await act("undo");
+    await turn("will-o-wisp");
+    await act("bonus", { power: "radius", radius: 17 });
+    expect(now().light).toBe(17);
+    await act("undo");
+    await act("adjust", { target: now().id, delta: -6 });
+    await act("bonus", {
+      power: "consume",
+      target,
+      confirm: true,
+      roll: 1,
+      heal: 5,
+    });
+    expect(now().hp).toBe(now().max - 1);
+    expect(fight.fighters.find((f) => f.id === target)?.dead).toBe(true);
+    await act("undo");
+    expect(fight.fighters.find((f) => f.id === target)?.dead).toBe(false);
+  } finally {
+    await app.close();
+  }
+}, 45000);
+
+it("передаёт полученное в каждой партии одному герою, исключает стартовые предметы, ждёт получателя", async () => {
+  const app = await createApp();
+  try {
+    async function post(
+      cookie: string,
+      path: string,
+      body: object,
+      status = 200,
+    ) {
+      const r = await app.inject({
+        method: "POST",
+        url: "/api/" + path,
+        headers: { cookie },
+        payload: body,
+      });
+      expect(r.statusCode, r.body).toBe(status);
+      return r.json();
+    }
+    async function account(login: string) {
+      const r = await app.inject({
+        method: "POST",
+        url: "/api/register",
+        payload: {
+          login,
+          firstName: login,
+          lastName: "Тест",
+          gender: "other",
+          password: "testing12345",
+          confirm: "testing12345",
+        },
+      });
+      const cookie = "md_session=" + r.cookies[0].value;
+      const { draft } = await post(cookie, "draft", {});
+      const {
+        characters: [h],
+      } = await post(cookie, "characters", {
+        ...initial,
+        firstName: login,
+        lastName: "Тест",
+        revision: draft.revision,
+      });
+      return { h, cookie, uid: r.json().user.id };
+    }
+    const [master, a, b] = await Promise.all(
+      ["owner", "alice", "bob"].map(account),
+    );
+    const { id: roomId } = await post(master.cookie, "rooms", {
+      action: "create",
+      name: "Тест",
+      private: false,
+    });
+    const run = (who: typeof a, action: string, cmd = {}, status = 200) =>
+      post(who.cookie, "rooms", { roomId, action, ...cmd }, status);
+    for (const p of [a, b]) await run(p, "join", { characterId: p.h.id });
+
+    const c = await account("carol");
+    await run(c, "join", { characterId: c.h.id });
+    await run(c, "leave");
+    const second = (
+      await post(master.cookie, "rooms", {
+        action: "create",
+        name: "Вторая",
+        private: false,
+      })
+    ).id;
+    const give = (item: string, qty: number, op = "grant", room = roomId) =>
+      run(master, "economy", {
+        id: randomUUID(),
+        roomId: room,
+        op,
+        userId: a.uid,
+        item,
+        qty,
+      });
+    await give("longsword", 1, "remove");
+    await give("longsword", 1);
+    await give("rope", 3);
+    await run(a, "leave");
+    await run(a, "join", { roomId: second, characterId: a.h.id });
+    await give("oil", 2, "grant", second);
+    await post(a.cookie, "character", {
+      op: "delete",
+      confirm: true,
+      id: a.h.id,
+    });
+    const state = await run(b, "read");
+    const heir = state.members.find((m: any) => m.userId === b.uid);
+    expect(heir.bag.items.rope).toBe(3);
+    expect(heir.bag.items.longsword).toBe(2);
+    expect(heir.bag.items.shield).toBe(1);
+    expect(
+      state.members.find((m: any) => m.userId === c.uid).bag.items.rope,
+    ).toBeUndefined();
+    expect(
+      state.events.filter((e: any) => e.notice?.op === "inherit"),
+    ).toHaveLength(1);
+    await run(b, "leave");
+    const joined = await run(b, "join", {
+      roomId: second,
+      characterId: b.h.id,
+    });
+    expect(joined.members[0].bag.items.oil).toBe(2);
+    expect(
+      (await run(b, "read", { roomId: second })).members[0].bag.items.oil,
+    ).toBe(2);
+  } finally {
+    await app.close();
+  }
+}, 30000);
+
 it("выдаёт накопительные находки на границах порогов", () => {
   const tiers = [10, 16, 19].map((threshold) => ({
     threshold,

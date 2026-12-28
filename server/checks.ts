@@ -483,7 +483,13 @@ export async function checkService(
                 left -= count;
                 if (!lot.qty) lots.pop();
               }
+              const original = Math.max(
+                0,
+                (bag.original?.[item] ?? 0) - (bag.items[item] - qty),
+              );
+              if (original) bag.original![item] -= original;
               p.spent = {
+                original,
                 item,
                 qty,
                 lots: debits,
@@ -567,6 +573,14 @@ export async function checkService(
                 "SELECT bag FROM vitality WHERE room=$1 AND hero=$2 FOR UPDATE",
                 [room, a.heroId],
               );
+              if (!row) {
+                check(
+                  cmd.keepSpent === true,
+                  "Персонаж удалён, награды переданы партии.",
+                  409,
+                );
+                continue;
+              }
               const bag: Bag = row.bag;
               const lots = bag.finds?.[a.item] ?? [];
               const spent =
@@ -598,7 +612,11 @@ export async function checkService(
                 "SELECT bag FROM vitality WHERE room=$1 AND hero=$2 FOR UPDATE",
                 [room, p.id],
               );
+              if (!row) continue;
               const bag: Bag = row.bag;
+              if (p.spent.original && bag.original)
+                bag.original[item] =
+                  (bag.original[item] ?? 0) + p.spent.original;
               bag.items[item] = (bag.items[item] ?? 0) + (p.spent.qty ?? 1);
               check(bag.items[item] <= 1e9, "Переполнение инвентаря");
               const original = equipped && catalog.find((i) => i.id === item);

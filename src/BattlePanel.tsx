@@ -1,3 +1,11 @@
+import { MonsterPowers } from "./MonsterPowers";
+import {
+  conditions,
+  charges,
+  runningStart,
+  effectiveMode,
+  closeAttack,
+} from "./monsterActions";
 import { BonusHint } from "./BonusHint";
 import { BattleClock, outcomeName } from "./OutcomeEffect";
 import { api } from "./api";
@@ -560,15 +568,32 @@ function Turn({ room, b, uid, send, book }: Playing) {
     send("battle", { id: b.id, revision: b.revision, op, ...data });
   const req = b.request,
     targets = b.fighters.filter(
-      (f) => !f.dead && !!f.monster !== !!actor.monster,
+      (f) =>
+        !f.dead &&
+        !f.ethereal &&
+        !actor.ethereal &&
+        !!f.monster !== !!actor.monster,
     );
   const choices = actor.attacks
     .map((a, i) => ({ ...a, i }))
     .filter((a) => canAttack(b, a));
+  const [aim, aimAt] = useState(targets[0]?.id),
+    [weapon, chooseWeapon] = useState(choices[0]?.i);
+  const [thrown, setThrown] = useState(false);
+  const rush = charges[actor.monster ?? ""];
   const opening = advantage(b, actor) && !b.turnMode;
   const [mode, set] = useState(
     req?.mode ?? b.turnMode ?? (opening ? "adv" : "normal"),
   );
+  const attackMode = req
+    ? (req.mode ?? mode)
+    : effectiveMode(
+        b,
+        actor,
+        targets.find((t) => t.id === aim),
+        mode,
+        !thrown && closeAttack(actor.attacks[weapon]?.key),
+      );
   const target = b.fighters.find(
     (f) => f.id === (b.pending?.target ?? req?.target),
   );
@@ -658,8 +683,8 @@ function Turn({ room, b, uid, send, book }: Playing) {
             </select>
           </label>
         )}
-      {mine && mode !== "normal" && !b.pending && (
-        <p>{mode === "adv" ? "С преимуществом" : "С помехой"} · 2к20</p>
+      {mine && attackMode !== "normal" && !b.pending && (
+        <p>{attackMode === "adv" ? "С преимуществом" : "С помехой"} · 2к20</p>
       )}
       {mine &&
         actor.hp > 0 &&
@@ -703,6 +728,9 @@ function Turn({ room, b, uid, send, book }: Playing) {
           <summary>Карточка противника</summary>
           <Template m={currentMonster} />
         </details>
+      )}
+      {mine && actor.prone && !!actor.hp && !req && !b.pending && (
+        <button onClick={() => run("stand")}>Встать · половина скорости</button>
       )}
       {actor.dead || actor.stable ? (
         <p>Пропуск хода</p>
@@ -856,6 +884,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                         .filter(
                           (t) =>
                             !t.dead &&
+                            !t.ethereal &&
                             (spell.kind === "manual" ||
                               !!t.user === (spell.kind === "heal")),
                         )
@@ -942,6 +971,11 @@ function Turn({ room, b, uid, send, book }: Playing) {
                   if (master)
                     run("attack", {
                       attack: Number(data.get("attack")),
+                      charge: data.has("charge"),
+                      save: data.get("strSave")
+                        ? Number(data.get("strSave"))
+                        : undefined,
+                      thrown: data.has("thrown"),
                       target: data.get("target"),
                       mode,
                       rolls: data.getAll("d20").map(Number),
@@ -960,7 +994,15 @@ function Turn({ room, b, uid, send, book }: Playing) {
                   <>
                     <label>
                       Атака
-                      <select name="attack">
+                      <select
+                        name="attack"
+                        value={weapon}
+                        onChange={(e) => {
+                          setThrown(false);
+                          chooseWeapon(Number(e.target.value));
+                          fill({ key: generated.key + 1, values: [] });
+                        }}
+                      >
                         {choices.map((a) => (
                           <option key={a.i} value={a.i}>
                             {a.name} {signed(a.bonus)} · {a.formula}
@@ -970,7 +1012,14 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     </label>
                     <label>
                       Цель
-                      <select name="target">
+                      <select
+                        name="target"
+                        value={aim}
+                        onChange={(e) => {
+                          aimAt(e.target.value);
+                          fill({ key: generated.key + 1, values: [] });
+                        }}
+                      >
                         {targets.map((f) => (
                           <option key={f.id} value={f.id}>
                             {f.name} · КД {f.ac}
@@ -978,6 +1027,40 @@ function Turn({ room, b, uid, send, book }: Playing) {
                         ))}
                       </select>
                     </label>
+                    {master &&
+                      rush &&
+                      actor.attacks[weapon]?.key === rush[1] && (
+                        <>
+                          <label className="pack-check">
+                            <input type="checkbox" name="charge" />
+                            Разбег по прямой к цели от{" "}
+                            {runningStart(actor.monster!)} фт.
+                          </label>
+                          <label>
+                            Спасбросок Силы при натиске · СЛ {rush[0]}
+                            <input
+                              name="strSave"
+                              type="number"
+                              min={1}
+                              max={20}
+                              placeholder="к20 · бросит сервер"
+                            />
+                          </label>
+                        </>
+                      )}
+                    {master &&
+                      actor.monster === "gnoll" &&
+                      actor.attacks[weapon]?.key === "Spear" && (
+                        <label className="pack-check">
+                          <input
+                            type="checkbox"
+                            name="thrown"
+                            checked={thrown}
+                            onChange={(e) => setThrown(e.target.checked)}
+                          />
+                          Метнуть копьё
+                        </label>
+                      )}
                     {master && (
                       <label>
                         Бросок
@@ -998,15 +1081,15 @@ function Turn({ room, b, uid, send, book }: Playing) {
                   </>
                 )}
                 {master && (
-                  <div className="pair">
+                  <div key={attackMode} className="pair">
                     {Array.from(
-                      { length: mode === "normal" ? 1 : 2 },
+                      { length: attackMode === "normal" ? 1 : 2 },
                       (_, i) => (
                         <label key={i}>
                           к20{" "}
-                          {mode === "normal"
+                          {attackMode === "normal"
                             ? ""
-                            : mode === "adv"
+                            : attackMode === "adv"
                               ? "· преимущество"
                               : "· помеха"}
                           <input
@@ -1024,7 +1107,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                   </div>
                 )}
                 {master ? (
-                  generate(mode === "normal" ? "1к20" : "1к20+1к20")
+                  generate(attackMode === "normal" ? "1к20" : "1к20+1к20")
                 ) : (
                   <button value="digital" className="primary">
                     <Dices />
@@ -1145,6 +1228,9 @@ function Turn({ room, b, uid, send, book }: Playing) {
                   {mine ? "Второе дыхание" : "Бонусное действие"} {hint}
                 </div>
               )}
+              {master && actor.monster && currentMonster && (
+                <MonsterPowers b={b} m={currentMonster} run={run} />
+              )}
               <div className="row">
                 {b.bonus && mine && (
                   <button
@@ -1156,15 +1242,11 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     Бросить к10 в браузере
                   </button>
                 )}
-                {b.bonus && (
+                {b.bonus && mine && (
                   <button
-                    onClick={() =>
-                      mine
-                        ? run("request", { actionType: "bonus" })
-                        : run("bonus")
-                    }
+                    onClick={() => run("request", { actionType: "bonus" })}
                   >
-                    {mine ? "Бросок за столом" : "Отметить бонусное действие"}
+                    Бросок за столом
                   </button>
                 )}
                 {!!b.actions.length && (
@@ -1209,7 +1291,7 @@ export function LiveBattle(props: Playing) {
           {f.name}
         </strong>
         <small>
-          {state(f)}{" "}
+          {state(f)} {conditions(f)}{" "}
           {f.user && !room.members.find((m) => m.userId === f.user)?.active
             ? " · Неактивен"
             : ""}
@@ -1243,6 +1325,11 @@ export function LiveBattle(props: Playing) {
             )}
           {master && (
             <>
+              {!!f.hiddenFrom?.length && (
+                <button onClick={() => run("reveal", { target: f.id })}>
+                  Обнаружен
+                </button>
+              )}
               <div className="row">
                 {[-1, 1].map((n) => (
                   <button

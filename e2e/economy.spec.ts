@@ -924,13 +924,23 @@ test("Итог битвы, досрочное завершение и серве
     await expect(master.getByRole("tooltip")).toContainText("Ловкий побег");
     await master.locator(".combat h2").click();
     await expect(master.getByRole("tooltip")).toHaveCount(0);
+    await button(master, "Отход").click();
+    await button(master, "Отход · применить").click();
+    await expect(player.locator(".unit.turn")).toContainText("Отход");
+    await button(master, "Отменить последнее действие").click();
+    await master.getByLabel("Есть укрытие").check();
+    await master.locator('.monsterPowers [name="roll"]').fill("20");
+    await button(master, "Спрятаться · применить").click();
+    await expect(player.locator(".unit.turn")).toContainText("Скрыт");
+    await expect(field(master, "d20")).toHaveCount(2);
+    await capture(master, "stealth");
     const target = active.fighters.find((f) => Boolean(f.user) === manual)!.id;
     const result = (
       await cmd("adjust", {
         target,
         delta: -999,
         revision:
-          active.revision + (active.fighters[active.index].user ? 1 : 0),
+          active.revision + (active.fighters[active.index].user ? 1 : 0) + 3,
       })
     ).battles[0];
     const label = manual ? "Поражение" : "Победа";
@@ -957,5 +967,48 @@ test("Итог битвы, досрочное завершение и серве
     if (!manual) expect(done.closedAt!).toBeGreaterThanOrEqual(result.endsAt!);
   } finally {
     await player.close();
+  }
+});
+test("Удалённый герой оставляет добычу одному участнику и отправляет уведомление", async ({
+  page: master,
+  browser,
+}) => {
+  const p = await browser.newPage(),
+    q = await browser.newPage();
+  try {
+    await register(master);
+    const { id: roomId } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Поход",
+      private: false,
+    });
+    const { userId, hero } = await join(p, roomId, "Никита");
+    await join(q, roomId, "Борис");
+    await q.goto("/#room=" + roomId);
+    await expect(button(q, "Обзор")).toBeVisible();
+    await post(master, "rooms", {
+      roomId,
+      action: "economy",
+      id: randomUUID(),
+      op: "grant",
+      item: "rope",
+      qty: 3,
+      userId,
+    });
+    await p.goto("/#catalog=" + hero.id);
+    p.once("dialog", (d) => d.accept());
+    await button(p, "Удалить персонажа").click();
+    await expect(q.locator(".lootToast")).toContainText(
+      "Вещи от Никита Северный",
+    );
+    await expect(q.locator(".lootToast")).toContainText(
+      "Пеньковая верёвка × 3",
+    );
+    await q.reload();
+    await expect(button(q, "Обзор")).toBeVisible();
+    await expect(q.locator(".lootToast")).toHaveCount(0);
+  } finally {
+    await p.close();
+    await q.close();
   }
 });

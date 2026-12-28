@@ -43,6 +43,7 @@ export type Pack = {
   items: Item[];
 };
 export type Bag = {
+  original?: Record<string, number>;
   prepared?: string[];
   elfSpell?: string;
   spentDice?: number;
@@ -251,6 +252,7 @@ export function starter(h: Character): Bag {
     ];
     bag.items[id] = count;
   }
+  bag.original = { ...bag.items };
   const available = base.filter((i) => bag.items[i.id]);
   bag.equipped = available.filter((i) => i.kind === "armor").map((i) => i.id);
   const first = h.items

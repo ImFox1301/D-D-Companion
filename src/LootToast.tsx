@@ -13,11 +13,13 @@ export function LootToast({ room, uid }: { room: Room; uid: string }) {
         k = "notice-" + hero + "-" + e.id;
       if (n?.hero === hero && !localStorage.getItem(k)) {
         gained.push(
-          (n.op === "grant" ? "Мастер выдал" : "Мастер изъял") +
-            " · " +
-            n.label +
-            " × " +
-            n.qty,
+          n.op === "inherit"
+            ? "Вещи от " + n.from + " · " + n.label
+            : (n.op === "grant" ? "Мастер выдал" : "Мастер изъял") +
+                " · " +
+                n.label +
+                " × " +
+                n.qty,
         );
         localStorage.setItem(k, "1");
       }

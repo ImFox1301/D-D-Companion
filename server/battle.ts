@@ -1,3 +1,12 @@
+import { clearTurn, d20 as savingDie, usePower } from "./monsterActions.js";
+import {
+  charges,
+  closeAttack,
+  effectiveMode,
+  runningStart,
+  speed,
+} from "../src/monsterActions.js";
+import { dice } from "../src/dice.js";
 import { setupHistory, undoStep } from "./battleHistory.js";
 import { throwDice } from "./roll.js";
 import { spellbook, spellStats } from "../src/magic.js";
@@ -25,7 +34,7 @@ const monsters: Monster[] = JSON.parse(
 const library = new Map(monsters.map((m) => [m.id, m]));
 type Undo = {
   hp: number;
-  items: { item: string; event?: string }[];
+  items: { item: string; event?: string; original?: boolean }[];
   slots: number;
   antitoxin?: number;
   wind?: boolean;
@@ -307,6 +316,7 @@ export async function battleService(
       f.monster ? master : f.user === uid && member(f.id)?.active;
     const die = () => randomInt(1, 21);
     function begin() {
+      clearTurn(b!);
       const f = units[b!.index];
       f.reaction = true;
       b!.actions = ["*"];
@@ -326,7 +336,16 @@ export async function battleService(
       begin();
     }
     function spent() {
-      if (!b!.actions.length && !b!.bonus) next();
+      if (!b!.actions.length && !b!.bonus) {
+        if (
+          actor.monster &&
+          (actor.disengaged || actor.dash) &&
+          (b!.moved ?? 0) <
+            speed(book.get(actor.monster)!) * (actor.dash ? 2 : 1)
+        )
+          return;
+        next();
+      }
     }
     function health(f: Fighter, delta: number, crit = false) {
       const old = f.hp;
@@ -453,6 +472,7 @@ export async function battleService(
           ...base,
           id: randomUUID(),
           monster: key,
+          light: key === "will-o-wisp" ? 5 : undefined,
           icon: m.icon,
           name: m.name + " №" + n,
           hp: m.hp,
@@ -504,7 +524,9 @@ export async function battleService(
           0,
           Math.min(slotMax(row.data), bag.slots - u.slots),
         );
-        for (const { item, event } of u.items.toReversed()) {
+        for (const { item, event, original } of u.items.toReversed()) {
+          if (original && bag.original)
+            bag.original[item] = (bag.original[item] ?? 0) + 1;
           bag.items[item] = (bag.items[item] ?? 0) + 1;
           if (event) {
             bag.finds ??= {};
@@ -532,6 +554,7 @@ export async function battleService(
       if (op === "reset") {
         if (b.dynamicOpening) b.opening = "outcome";
         delete b.dynamicOpening;
+        clearTurn(b);
         delete b.endsAt;
         delete b.resolution;
         Object.assign(b, {
@@ -567,6 +590,7 @@ export async function battleService(
           403,
         );
         const action = cmd.actionType;
+        check(!target?.ethereal, "Цель на Эфирном плане");
         check(["attack", "use", "bonus", "cast"].includes(action));
         if (action === "cast") {
           const m = member(actor.id)!;
@@ -614,9 +638,14 @@ export async function battleService(
           attack: action === "attack" ? cmd.attack : undefined,
           mode:
             action === "attack" || action === "cast"
-              ? !b.turnMode && advantage(b, actor)
-                ? "adv"
-                : (b.turnMode ?? "normal")
+              ? effectiveMode(
+                  b,
+                  actor,
+                  target,
+                  b.turnMode ?? (advantage(b, actor) ? "adv" : "normal"),
+                  action === "attack" &&
+                    closeAttack(actor.attacks[cmd.attack]?.key),
+                )
               : undefined,
         };
         note = actor.name + " · ожидается бросок мастера";
@@ -634,7 +663,15 @@ export async function battleService(
             ["normal", "adv", "dis"].includes(cmd.mode),
         );
         b.turnMode = cmd.mode;
-        if (b.request && b.request.mode) b.request.mode = cmd.mode;
+        if (b.request && b.request.mode)
+          b.request.mode = effectiveMode(
+            b,
+            actor,
+            units.find((f) => f.id === b.request!.target),
+            cmd.mode,
+            b.request.op === "attack" &&
+              closeAttack(actor.attacks[b.request.attack!]?.key),
+          );
         note =
           actor.name +
           " · " +
@@ -681,6 +718,85 @@ export async function battleService(
         units.splice(to, 0, target);
         b.index = units.indexOf(actor);
         note = "Изменена очередь · " + target.name;
+      } else if (op === "stand") {
+        check(
+          actor.prone &&
+            actor.hp &&
+            controls(actor) &&
+            !b.pending &&
+            !b.request,
+          "Нельзя встать",
+          403,
+        );
+        actor.prone = false;
+        note = actor.name + " · встаёт, тратит половину скорости";
+      } else if (op === "travel") {
+        owner();
+        check(actor.monster && actor.hp && !b.pending && !actor.ethereal);
+        const max = speed(book.get(actor.monster)!) * (actor.dash ? 2 : 1);
+        check(
+          Number.isInteger(cmd.feet) &&
+            cmd.feet > 0 &&
+            cmd.feet + (b.moved ?? 0) <= max,
+          "Недостаточно перемещения",
+        );
+        b.moved = (b.moved ?? 0) + cmd.feet;
+        note =
+          actor.name +
+          " · перемещение " +
+          cmd.feet +
+          " фт." +
+          (actor.disengaged ? " · без провоцирования атак" : "");
+        spent();
+      } else if (op === "opportunity") {
+        owner();
+        check(
+          actor.monster &&
+            actor.hp &&
+            !actor.disengaged &&
+            !actor.ethereal &&
+            !b.pending &&
+            target?.user &&
+            target.hp &&
+            target.reaction &&
+            !actor.hiddenFrom?.includes(target.id) &&
+            cmd.confirm === true,
+          "Провоцированная атака недоступна",
+        );
+        const weapon = target.attacks.find((a) => closeAttack(a.key));
+        check(weapon, "Нет оружия ближнего боя");
+        const mode = effectiveMode(b, target, actor, "normal");
+        const r = hit(
+          mode === "normal" ? [die()] : [die(), die()],
+          mode,
+          weapon.bonus,
+          actor.ac,
+        );
+        target.reaction = false;
+        const formula = r.critical ? critical(weapon.formula) : weapon.formula;
+        const damage = r.hit
+          ? Math.max(
+              0,
+              /^\d+$/.test(formula)
+                ? Number(formula)
+                : rolled(formula, throwDice(formula))!,
+            )
+          : 0;
+        if (damage) health(actor, -damage);
+        note =
+          target.name +
+          " · провоцированная атака → " +
+          actor.name +
+          " · " +
+          r.result +
+          signed(weapon.bonus) +
+          (r.hit ? " · урон " + damage : " · промах");
+        if (actor.dead) next();
+      } else if (op === "reveal") {
+        owner();
+        check(target?.hiddenFrom?.length, "Цель не скрыта");
+        delete target.hiddenFrom;
+        note = target.name + " · обнаружен";
       } else if (op === "reaction") {
         check(
           target &&
@@ -733,7 +849,27 @@ export async function battleService(
           delete b.request;
         }
         check(!actor.dead && !actor.stable, "Участник пропускает ход");
-        if (!actor.hp) {
+        let extra: ReturnType<typeof usePower> | undefined;
+        if (op === "bonus" && actor.monster && !b.pending) {
+          extra = usePower(
+            b,
+            actor,
+            book.get(actor.monster)!,
+            target,
+            cmd,
+            member,
+            health,
+          );
+          if (extra.attack !== undefined) {
+            op = "attack";
+            cmd.attack = extra.attack;
+            cmd.mode ??= "normal";
+          }
+        }
+        if (extra && extra.attack === undefined) {
+          note = extra.note;
+          spent();
+        } else if (!actor.hp) {
           if (digital) cmd.roll = die();
           else owner();
           check(
@@ -767,7 +903,15 @@ export async function battleService(
             ? Number(p.formula)
             : rolled(p.formula, cmd.rolls);
           check(total !== null, "Проверьте кости урона");
+          const before = t.hp;
           health(t, (p.heal ? 1 : -1) * Math.max(total, 0), p.critical);
+          if (
+            p.melee &&
+            before &&
+            !t.hp &&
+            ["gnoll", "giant-hyena"].includes(actor.monster ?? "")
+          )
+            b.rampage = true;
           note =
             actor.name +
             " → " +
@@ -784,7 +928,11 @@ export async function battleService(
         } else if (op === "cast") {
           const m = member(actor.id);
           check(
-            m && target && !target.dead && b.actions.includes("*"),
+            m &&
+              target &&
+              !target.ethereal &&
+              !target.dead &&
+              b.actions.includes("*"),
             "Цель недоступна",
           );
           const spell = spellbook(m.character, m.bag).spells.find(
@@ -868,14 +1016,26 @@ export async function battleService(
             };
           else spent();
         } else if (op === "attack") {
-          if (advantage(b, actor) && !b.turnMode) cmd.mode = "adv";
-          if (digital)
-            cmd.rolls = cmd.mode === "normal" ? [die()] : [die(), die()];
           const a = actor.attacks[cmd.attack];
+          const melee = closeAttack(a?.key) && cmd.thrown !== true;
+          if (actor.monster) {
+            check(["normal", "adv", "dis"].includes(cmd.mode));
+            cmd.mode = effectiveMode(
+              b,
+              actor,
+              target,
+              advantage(b, actor) ? "adv" : cmd.mode,
+              melee,
+            );
+          }
+          if (digital || (extra && cmd.rolls === undefined))
+            cmd.rolls = cmd.mode === "normal" ? [die()] : [die(), die()];
           check(
             Number.isInteger(cmd.attack) &&
               a &&
-              canAttack(b, a) &&
+              (!!extra || canAttack(b, a)) &&
+              !actor.ethereal &&
+              !target?.ethereal &&
               target &&
               !target.dead &&
               !!actor.monster !== !!target.monster,
@@ -890,11 +1050,14 @@ export async function battleService(
               ),
             "Проверьте к20",
           );
-          if (b.actions.includes("*"))
-            b.actions = actor.sequence.includes(a.key)
-              ? [...actor.sequence]
-              : [a.key];
-          b.actions.splice(b.actions.indexOf(a.key), 1);
+          if (!extra) {
+            if (b.actions.includes("*"))
+              b.actions = actor.sequence.includes(a.key)
+                ? [...actor.sequence]
+                : [a.key];
+            b.actions.splice(b.actions.indexOf(a.key), 1);
+          }
+          delete actor.hiddenFrom;
           const r = hit(cmd.rolls, cmd.mode, a.bonus, target.ac);
           if (digital)
             b.rollFeedback = {
@@ -923,10 +1086,48 @@ export async function battleService(
               : r.hit
                 ? "попадание"
                 : "промах");
+          if (extra) note = extra.note + " · " + note;
+          const rush = charges[actor.monster ?? ""];
+          if (cmd.charge === true) {
+            check(
+              !extra && rush && a.key === rush[1],
+              "Эта атака не даёт натиск",
+            );
+            const distance = runningStart(actor.monster!);
+            b.moved = Math.max(distance, b.moved ?? 0);
+            if (r.hit) {
+              const h = member(target.id)!.character;
+              const save =
+                savingDie(cmd.save) +
+                mod(h.values[0]) +
+                (h.classId === "fighter" ? 2 : 0);
+              if (save < rush[0]) target.prone = true;
+              if (target.prone) b.knocked = target.id;
+              note +=
+                " · Сила " +
+                save +
+                " против " +
+                rush[0] +
+                (target.prone ? " · цель лежит" : " · устоял");
+            }
+          }
+          let formula = a.formula;
+          if (actor.divine && melee) {
+            const d = dice(formula);
+            formula = d
+              ? d.expression +
+                "+" +
+                actor.divine +
+                "к6" +
+                (d.bonus ? signed(d.bonus) : "")
+              : actor.divine + "к6+" + formula;
+            note += " · излучение +" + actor.divine + "к6";
+          }
           if (r.hit)
             b.pending = {
+              melee,
               target: target.id,
-              formula: r.critical ? critical(a.formula) : a.formula,
+              formula: r.critical ? critical(formula) : formula,
               critical: r.critical,
               name: a.name,
             };
@@ -958,7 +1159,7 @@ export async function battleService(
             ]);
           }
           b.bonus = false;
-          if (!actor.user) note = actor.name + " · бонусное действие за столом";
+
           spent();
         } else if (op === "use") {
           check(
@@ -975,6 +1176,7 @@ export async function battleService(
           const count = catalog.find((i) => i.id === cmd!.item)?.dice;
           if (digital && count) cmd.roll = throwDice(count + "к4")[0];
           const event = m.bag.finds?.[cmd.item]?.at(-1)?.event;
+          const original = m.bag.original?.[cmd.item] === m.bag.items[cmd.item];
           const slots = recipient.bag.slots;
           await use(actor.user, {
             op: "use",
@@ -983,7 +1185,7 @@ export async function battleService(
             roll: cmd.roll,
             id: randomUUID(),
           });
-          b.undo[actor.id].items.push({ item: cmd.item, event });
+          b.undo[actor.id].items.push({ item: cmd.item, event, original });
           b.undo[target.id].slots += recipient.bag.slots - slots;
           health(target, recipient.hp - target.hp);
           b.actions = [];

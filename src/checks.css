@@ -1,3 +1,20 @@
+.monsterPowers {
+  padding: 10px 12px;
+  border: 1px solid #665188;
+  border-radius: 12px;
+  background: #1a1627;
+  margin-block: 8px 12px;
+}
+.account .rooms .monsterPowers .primary {
+  margin-top: 8px;
+  white-space: normal;
+}
+.monsterPowers input {
+  max-width: 100%;
+}
+.monsterPowers .row {
+  flex-wrap: wrap;
+}
 .itemMatches {
   display: grid;
   max-height: min(230px, 32dvh);
