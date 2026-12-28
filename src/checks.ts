@@ -22,6 +22,8 @@ export type Spec = Gate & {
   failure?: Outcome;
   title: string;
   description: string;
+  disadvantage?: boolean;
+  stealth?: boolean;
   advantage?: boolean;
   formula: string;
   stat: number;
@@ -37,6 +39,8 @@ export type Participant = {
   userId: string;
   name: string;
   modifier: number;
+  faces?: number[][];
+  mode?: "normal" | "adv" | "dis";
   rolls?: number[];
   attempts?: number[][];
   order?: number;
@@ -44,6 +48,7 @@ export type Participant = {
   story?: string;
   delta?: number;
   spent?: {
+    waived?: boolean;
     original?: number;
     qty?: number;
     lots?: { event: string; qty: number }[];

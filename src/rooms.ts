@@ -56,7 +56,9 @@ export type Room = Listing & {
     notes: string;
   }[];
   events: {
+    fx?: import("./battle").Battle["fx"];
     notice?: {
+      reason?: string;
       from?: string;
       hero: string;
       op: string;

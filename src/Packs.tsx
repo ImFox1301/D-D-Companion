@@ -406,6 +406,71 @@ export function Packs({ packs, update }: Props) {
                   </label>
                 </>
               )}
+              {item.kind === "weapon" && (
+                <>
+                  <label>
+                    Владение оружием
+                    <select
+                      value={item.training ?? "martial"}
+                      onChange={(e) =>
+                        change({ training: e.target.value as Item["training"] })
+                      }
+                    >
+                      <option value="simple">Простое</option>
+                      <option value="martial">Воинское</option>
+                      <option value="free">Без требований</option>
+                    </select>
+                  </label>
+                  <label className="pack-check">
+                    <input
+                      type="checkbox"
+                      checked={!!item.heavy}
+                      onChange={(e) => change({ heavy: e.target.checked })}
+                    />
+                    Тяжёлое · помеха для Маленьких существ
+                  </label>
+                </>
+              )}
+              {item.kind === "armor" && (
+                <>
+                  <label>
+                    Сила для полной скорости
+                    <input
+                      type="number"
+                      min={0}
+                      max={30}
+                      value={item.minStrength ?? 0}
+                      onChange={(e) =>
+                        change({ minStrength: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                  <label className="pack-check">
+                    <input
+                      type="checkbox"
+                      checked={!!item.noisy}
+                      onChange={(e) => change({ noisy: e.target.checked })}
+                    />
+                    Помеха на Скрытность
+                  </label>
+                  <label className="pack-check">
+                    <input
+                      type="checkbox"
+                      checked={item.training === "free"}
+                      onChange={(e) =>
+                        change({
+                          training: e.target.checked ? "free" : undefined,
+                        })
+                      }
+                    />
+                    Не требует владения
+                  </label>
+                  <p>
+                    Тип владения определяется щитом или учётом Ловкости. Полная
+                    — лёгкая броня, до +2 — средняя, без Ловкости — тяжёлая.
+                  </p>
+                </>
+              )}
               {item.kind === "supply" && (
                 <label className="pack-check">
                   <input

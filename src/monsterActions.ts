@@ -74,6 +74,7 @@ export function effectiveMode(
   target: Fighter | undefined,
   mode: string,
   melee = true,
+  weapon = true,
 ) {
   const advantage =
     mode === "adv" ||
@@ -82,6 +83,7 @@ export function effectiveMode(
   const disadvantage =
     mode === "dis" ||
     actor.prone ||
+    (weapon && actor.gear?.attack) ||
     target?.hiddenFrom?.includes(actor.id) ||
     (target?.prone && !melee);
   return advantage && !disadvantage

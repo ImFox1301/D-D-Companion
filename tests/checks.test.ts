@@ -505,6 +505,7 @@ it("проверяет права и броски, показывает част
     const automatic = (await act(a, "rollSelf", autoRoll)).challenges.find(
       (c: any) => c.id === second,
     ).participants[0];
+    expect(automatic.faces).toHaveLength(2);
     expect(automatic.attempts).toHaveLength(2);
     expect(automatic.total).toBe(
       Math.max(
@@ -523,6 +524,22 @@ it("проверяет права и броски, показывает част
       })
     ).challenges.find((c: any) => c.id === second);
     expect(physical.participants[0].rolls).toEqual([12, 2]);
+    await act(master, "reset", { id: second });
+    await act(master, "start", { id: second, heroId: a.h.id });
+    await act(master, "advantage", {
+      id: second,
+      enabled: false,
+      disadvantage: true,
+    });
+    const low = await act(master, "roll", {
+      id: second,
+      heroId: a.h.id,
+      rolls: [3, 1],
+      second: [12, 2],
+    });
+    expect(
+      low.challenges.find((c: any) => c.id === second).participants[0].rolls,
+    ).toEqual([3, 1]);
     await act(master, "reset", { id: second });
     await act(master, "save", {
       id: second,

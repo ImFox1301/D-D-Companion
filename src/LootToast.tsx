@@ -19,7 +19,8 @@ export function LootToast({ room, uid }: { room: Room; uid: string }) {
                 " · " +
                 n.label +
                 " × " +
-                n.qty,
+                n.qty +
+                (n.reason ? " — " + n.reason : ""),
         );
         localStorage.setItem(k, "1");
       }
@@ -35,12 +36,14 @@ export function LootToast({ room, uid }: { room: Room; uid: string }) {
         if (localStorage.getItem(key)) continue;
         const awards = attempt.awards.filter((a) => a.heroId === hero);
         if (awards.length) {
-          gained.push(
-            ...awards.map(
-              (a) =>
-                room.catalog.find((i) => i.id === a.item)?.name + " × " + a.qty,
-            ),
+          const reason = attempt.participants.find((p) => p.id === hero)?.story;
+          const items = awards.map(
+            (a) =>
+              (room.catalog.find((i) => i.id === a.item)?.name ?? a.item) +
+              " × " +
+              a.qty,
           );
+          gained.push(items.join(", ") + (reason ? " — " + reason : ""));
           localStorage.setItem(key, "1");
         }
       }

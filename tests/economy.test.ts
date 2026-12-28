@@ -322,6 +322,29 @@ describe.sequential("Снаряжение и обмен", () => {
     expect(member(await read(), bob).wallet.gp).toBe(balance - 2);
   });
 
+  it("штрафы волшебника, разрешение мастера и передача без разрешения", async () => {
+    const { grant, cast, read, b, admin } = await party();
+    const g = ok(await grant(bob, "plate", 1));
+    expect(g.events.find((e) => e.notice)?.notice?.reason).toBe("Награда");
+    ok(await cast("equip", { item: "plate" }));
+    denied(await cast("spendSlot"));
+    const data = {
+      userId: bob.userId,
+      characterId: b.id,
+      item: "plate",
+      enabled: true,
+    };
+    denied(await cast("waiver", data));
+    ok(await admin("waiver", data));
+    ok(await cast("spendSlot"));
+    const transfer = { item: "plate", qty: 1, userId: ann.userId };
+    denied(await cast("transfer", transfer));
+    ok(await cast("transfer", { ...transfer, resetConfirmed: true }));
+    const state = await read();
+    for (const u of [ann, bob])
+      expect(member(state, u).bag.waivers ?? []).not.toContain("plate");
+    expect(member(state, ann).bag.items.plate).toBe(1);
+  });
   it("экипирует и снимает броню, расходует ячейки только у заклинателя", async () => {
     const { grant, read, play, cast } = await party();
     denied(await play("equip", { item: "plate" }));

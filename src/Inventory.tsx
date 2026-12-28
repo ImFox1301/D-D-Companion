@@ -1,3 +1,4 @@
+import { proficiency, penalties } from "./equipment";
 import { ItemSearch, Options, matches } from "./Catalog";
 import { mod, signed } from "./rules";
 import { heroAttacks } from "./equipment";
@@ -243,6 +244,8 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
   const item = room.catalog.find((i) => i.id === chosen && bag.items[i.id]);
   const qty = isCoin(chosen) ? owner.wallet[chosen] : bag.items[chosen];
   const name = itemName(room, chosen);
+  const waived = !!bag.waivers?.includes(chosen);
+  const effects = penalties(h, bag, room.catalog);
   const equipped = bag.equipped.includes(chosen);
   const destination = take
     ? owner
@@ -325,6 +328,7 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
                   <button
                     disabled={
                       !active ||
+                      effects.blocked ||
                       bag.slots === 0 ||
                       room.battles.some((b) => b.phase === "active")
                     }
@@ -335,6 +339,13 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
                 )}
               </div>
             )}
+            <p>
+              Скорость {effects.speed} фт.{" "}
+              {effects.blocked &&
+                " · Нет владения бронёй или щитом. Магия недоступна, помеха на броски Силы и Ловкости."}
+              {effects.stealth && " · Помеха на Скрытность"}
+              {effects.attack && " · Помеха на атаки оружием"}
+            </p>
             <Spellbook
               owner={owner}
               mine={mine}
@@ -496,6 +507,31 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
                   ? properties(item)
                   : "Перевод без размена. Кошелёк общий для всех кампаний героя."}
               </p>
+              {item && ["weapon", "armor"].includes(item.kind) && (
+                <>
+                  <p className="gearRules">{proficiency(h, bag, item).info}</p>
+                  {nowMaster && (
+                    <button
+                      onClick={() =>
+                        act(
+                          "waiver",
+                          {
+                            userId: owner.userId,
+                            characterId: h.id,
+                            item: chosen,
+                            enabled: !waived,
+                          },
+                          waived
+                            ? "Ограничения восстановлены"
+                            : "Ограничения сняты",
+                        )
+                      }
+                    >
+                      {waived ? "Вернуть ограничения" : "Снять ограничения"}
+                    </button>
+                  )}
+                </>
+              )}
               {item && <p>{item.source ?? "Базовый каталог · 5e"}</p>}
               {item &&
                 mine &&
@@ -574,9 +610,17 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
                   key={"move" + chosen}
                   onSubmit={(e) => {
                     e.preventDefault();
+                    if (
+                      waived &&
+                      !window.confirm(
+                        "Разрешение мастера не передаётся вместе с предметом. У получателя будут действовать его правила экипировки. Передать?",
+                      )
+                    )
+                      return;
                     act(
                       "transfer",
                       {
+                        resetConfirmed: waived,
                         item: chosen,
                         userId: destination.userId,
                         characterId: destination.character.id,

@@ -1,3 +1,4 @@
+import { DiceStage, type Throw } from "./DiceStage";
 import { useState, useEffect, useRef } from "react";
 import { Trophy, Skull, Hourglass } from "lucide-react";
 import type { Room } from "./rooms";
@@ -18,18 +19,69 @@ export function outcomeName(result: Battle["resolution"]) {
       : "Бой завершён";
 }
 export function useOutcomes(uid: string) {
+  const [toss, show] = useState<{ data: Throw; key: number }>();
+  const prior = useRef<Room | undefined>(undefined);
+  useEffect(() => {
+    if (!toss) return;
+    const id = setTimeout(() => show(undefined), 1950);
+    return () => clearTimeout(id);
+  }, [toss]);
   const [flash, set] = useState<Flash>();
   const last = useRef<Battle | undefined>(undefined),
     sequence = useRef(0);
   useEffect(() => {
     if (!flash) return;
-    const t = setTimeout(() => set(undefined), 3200);
+    const t = setTimeout(() => set(undefined), 4500);
     return () => clearTimeout(t);
   }, [flash]);
   function snapshot(room: Room) {
     const previous = last.current;
     const live = room.battles.find((b) => b.phase === "active");
     last.current = live;
+    const before = prior.current;
+    prior.current = room;
+    if (before?.id === room.id) {
+      const fx = room.events.find(
+        (e) => e.fx && !before.events.some((o) => o.id === e.id),
+      )?.fx;
+      if (fx && (room.role === "master" || room.characterId === fx.target))
+        show({ key: ++sequence.current, data: fx });
+      if (
+        live?.fx &&
+        previous?.id === live.id &&
+        live.revision > previous.revision
+      )
+        show({ key: ++sequence.current, data: live.fx });
+      for (const check of room.challenges) {
+        const old = before.challenges.find((x) => x.id === check.id);
+        if (!old || old.phase !== "active" || check.phase !== "active")
+          continue;
+        for (const p of check.participants) {
+          if (
+            !p.rolls ||
+            old.participants.some((x) => x.id === p.id && x.total !== undefined)
+          )
+            continue;
+          const attempts = p.attempts ?? [p.rolls];
+          show({
+            key: ++sequence.current,
+            data: {
+              kind: "roll",
+              title: p.name + " · " + check.title,
+              formula: check.formula,
+              mode: p.mode,
+              attempts,
+              groups: p.faces,
+              total: p.total,
+              chosen:
+                attempts.length === 2
+                  ? attempts.findIndex((a) => a.join() === p.rolls!.join())
+                  : undefined,
+            },
+          });
+        }
+      }
+    }
     const finished =
       previous &&
       room.battles.find((b) => b.id === previous.id && b.phase === "done");
@@ -80,8 +132,13 @@ export function useOutcomes(uid: string) {
     }
   }
   const Icon = flash?.passed ? Trophy : Skull;
-  const effect = flash && (
-    <div className="outcomeStage" role="status" key={flash.key}>
+  const result = flash && (
+    <div
+      className="outcomeStage"
+      style={{ animationDelay: toss ? "1.22s" : "0s" }}
+      role="status"
+      key={flash.key}
+    >
       <div
         className={
           "outcomeFlash " +
@@ -104,7 +161,15 @@ export function useOutcomes(uid: string) {
       </div>
     </div>
   );
-  return { snapshot, rolled, effect };
+  return {
+    snapshot,
+    rolled,
+    effect: (
+      <>
+        {toss && <DiceStage key={toss.key} data={toss.data} />} {result}
+      </>
+    ),
+  };
 }
 
 export function BattleClock({

@@ -361,10 +361,32 @@ function Editor({
               <input
                 type="checkbox"
                 checked={!!s.advantage}
-                onChange={(e) => patch({ advantage: e.target.checked })}
+                onChange={(e) =>
+                  patch({ advantage: e.target.checked, disadvantage: false })
+                }
               />
               С преимуществом · лучший из двух бросков
             </label>
+            <label className="pack-check">
+              <input
+                type="checkbox"
+                checked={!!s.disadvantage}
+                onChange={(e) =>
+                  patch({ disadvantage: e.target.checked, advantage: false })
+                }
+              />
+              С помехой · худший из двух бросков
+            </label>
+            {s.stat === 1 && (
+              <label className="pack-check">
+                <input
+                  type="checkbox"
+                  checked={!!s.stealth}
+                  onChange={(e) => patch({ stealth: e.target.checked })}
+                />
+                Скрытность · учитывать шум доспехов
+              </label>
+            )}
             <p>
               {dice(s.formula)
                 ? "К результату добавится модификатор героя."
@@ -559,6 +581,8 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
           <span>
             {stats[c.stat]} · {c.formula}
             {c.advantage && " · С преимуществом"}
+            {c.disadvantage && " · С помехой"}
+            {c.stealth && " · Скрытность"}
             {personal && " " + signed(personal.modifier)}
           </span>
           {master && c.dc !== null && <span>Сложность {c.dc}</span>}
@@ -575,14 +599,29 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
         </div>
       )}
       {master && live && c.mode !== "story" && !pending && (
-        <label className="pack-check">
-          <input
-            type="checkbox"
-            checked={!!c.advantage}
-            onChange={(e) => act("advantage", { enabled: e.target.checked })}
-          />
-          С преимуществом
-        </label>
+        <>
+          <label className="pack-check">
+            <input
+              type="checkbox"
+              checked={!!c.advantage}
+              onChange={(e) => act("advantage", { enabled: e.target.checked })}
+            />
+            С преимуществом
+          </label>
+          <label className="pack-check">
+            <input
+              type="checkbox"
+              checked={!!c.disadvantage}
+              onChange={(e) =>
+                act("advantage", {
+                  enabled: false,
+                  disadvantage: e.target.checked,
+                })
+              }
+            />
+            С помехой
+          </label>
+        </>
       )}
       {c.description && <p className="story">{c.description}</p>}
       {tool && (
@@ -722,6 +761,8 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
             <p>
               {stats[c.stat]} · {c.formula}
               {c.advantage && " · С преимуществом"}
+              {c.disadvantage && " · С помехой"}
+              {c.stealth && " · Скрытность"}
               {c.dc !== null && " · Сложность " + c.dc}
             </p>
           )}
@@ -732,6 +773,11 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                   ? "Ваш герой · " + p.name
                   : p.name + " · " + signed(p.modifier)}
               </b>
+              {p.mode === "dis"
+                ? " · С помехой"
+                : p.mode === "normal" && c.advantage
+                  ? " · Без преимущества"
+                  : ""}
               {p.total !== undefined ? (
                 <div className="result">
                   {p.attempts && (
@@ -778,9 +824,11 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                       });
                     }}
                   >
-                    {c.advantage && <b>Первый бросок</b>}
+                    {(p.mode === "adv" || p.mode === "dis") && (
+                      <b>Первый бросок</b>
+                    )}
                     <DiceFields formula={c.formula} modifier={p.modifier} />
-                    {c.advantage && (
+                    {(p.mode === "adv" || p.mode === "dis") && (
                       <>
                         <b>Второй бросок</b>
                         <DiceFields
@@ -986,6 +1034,8 @@ function Prepared({
           <p>
             {stats[c.stat]} · {c.formula}
             {c.advantage && " · С преимуществом"}
+            {c.disadvantage && " · С помехой"}
+            {c.stealth && " · Скрытность"}
             {c.dc !== null && " · Сложность " + c.dc}
           </p>
         </>

@@ -272,6 +272,9 @@ test("Зелье восстанавливает здоровье, а сняти�
     ]);
     await grant(master, "healing", 3);
     await expect(healing(player)).toContainText("3");
+    await expect(player.locator(".lootToast")).toContainText(
+      "Награда за спасение каравана",
+    );
     await capture(master, "master-inventory");
     await healing(player).click();
     await expect(field(player, "roll")).toHaveCount(0);
@@ -426,8 +429,13 @@ test("Карточка участника и поиск с разными кос
     await capture(master, "check");
     await button(master, "Завершить и выдать находки").click();
     await expect(player.getByText("Получена добыча")).toBeVisible();
+    await expect(player.locator(".lootToast")).toContainText(
+      "Тайный ход открыт",
+    );
     await button(player, "История событий").click();
-    await expect(player.getByText("Тайный ход открыт")).toBeVisible();
+    await expect(
+      player.getByText("Тайный ход открыт", { exact: true }),
+    ).toBeVisible();
     await button(player, "Инвентарь").click();
     await expect(player.locator('[data-item="rope"]')).toBeVisible();
     await button(master, "История событий").click();
@@ -814,6 +822,10 @@ test("Бросок игрока с преимуществом, атака в б�
         : "Проверка пройдена",
     );
     await expect(player.locator(".crest span")).toHaveText(/^-?\d+$/);
+    await expect(player.locator(".throwStage canvas")).toBeVisible();
+    await expect(player.locator(".throwStage")).toContainText("Преимущество");
+    await player.waitForTimeout(960);
+    await player.screenshot({ path: test.info().outputPath("toss.png") });
     await capture(player, "rolled-result");
     await expect(master.locator(".participant .result")).toContainText(
       "Два броска",
@@ -871,6 +883,9 @@ test("Бросок игрока с преимуществом, атака в б�
     await field(master, "d20").last().fill("1");
     await button(master, "Проверить попадание").click();
     await button(player, "Рассчитать урон").click();
+    await expect(player.locator(".throwStage.damage canvas")).toBeVisible();
+    await expect(player.locator(".unit.ally").first()).toBeVisible();
+    await expect(player.locator(".unit.foe").first()).toBeVisible();
     await expect(master.locator(".combatResult")).toContainText("урона");
     await button(master, "Закончить ход").click();
     await expect(master.locator(".unit.turn")).toContainText("Огр");

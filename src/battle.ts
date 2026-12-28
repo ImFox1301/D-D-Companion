@@ -27,6 +27,7 @@ export type Monster = {
   bonus: boolean;
 };
 export type Fighter = {
+  gear?: ReturnType<typeof import("./equipment").penalties>;
   prone?: boolean;
   ethereal?: boolean;
   hiddenFrom?: string[];
@@ -75,6 +76,18 @@ export type Battle = import("./checks").Gate & {
   closedAt?: number;
   resolution?: "victory" | "defeat";
   endsAt?: number;
+  fx?: {
+    kind: "attack" | "magic" | "damage" | "heal" | "roll";
+    title: string;
+    formula?: string;
+    values?: number[];
+    faces?: number[];
+    mode?: string;
+    spell?: string;
+    target?: string;
+    total?: number;
+    extra?: number[];
+  };
   rollFeedback?: { total: number; passed: boolean; label: string };
   round: number;
   index: number;

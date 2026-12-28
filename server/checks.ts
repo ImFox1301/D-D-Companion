@@ -1,3 +1,4 @@
+import { penalties } from "../src/equipment.js";
 import { throwDice } from "./roll.js";
 import { randomUUID } from "node:crypto";
 import { gates } from "./gates.js";
@@ -43,6 +44,20 @@ export async function checkService(
   ) {
     const active = members.filter((m) => m.active && !m.dead);
     const hero = (id: string) => active.find((m) => m.character.id === id);
+    function mode(c: Challenge, m: Member) {
+      const gear = penalties(m.character, m.bag, catalog);
+      const dis =
+        c.disadvantage ||
+        (c.stat < 2 && gear.blocked) ||
+        (c.stat === 1 && c.stealth && gear.stealth);
+      return c.advantage
+        ? dis
+          ? ("normal" as const)
+          : ("adv" as const)
+        : dis
+          ? ("dis" as const)
+          : ("normal" as const);
+    }
     function lineup(c: Challenge) {
       return active
         .filter(
@@ -73,6 +88,10 @@ export async function checkService(
           !c.participants.some((p) => p.total !== undefined)
         )
           c.participants = lineup(c);
+        for (const p of c.participants) {
+          const m = hero(p.id);
+          if (m && p.total === undefined) p.mode = mode(c, m);
+        }
         return c;
       });
     const rows = await read();
@@ -232,6 +251,9 @@ export async function checkService(
           title: s.title.trim(),
           description: s.description,
           stat: s.stat,
+          disadvantage:
+            s.mode !== "story" && !s.advantage && s.disadvantage === true,
+          stealth: s.stat === 1 && s.stealth === true,
           advantage: s.mode !== "story" && s.advantage === true,
           formula: formula.formula,
           dc: s.mode === "story" ? null : s.dc,
@@ -333,6 +355,7 @@ export async function checkService(
             409,
           );
           c.advantage = cmd.enabled;
+          c.disadvantage = !cmd.enabled && cmd.disadvantage === true;
         } else if (op === "roll" || op === "rollSelf") {
           check(
             c.mode !== "story" && c.phase === "active",
@@ -358,11 +381,14 @@ export async function checkService(
               403,
             );
           const formula = c.formula;
+          p.mode = mode(c, hero(p.id)!);
+          const twice = p.mode !== "normal";
+          const faces: number[][] = [];
           const attempts = digital
-            ? Array.from({ length: c.advantage ? 2 : 1 }, () =>
-                throwDice(formula),
+            ? Array.from({ length: twice ? 2 : 1 }, (_, i) =>
+                throwDice(formula, (faces[i] = [])),
               )
-            : c.advantage
+            : twice
               ? [cmd.rolls, cmd.second]
               : [cmd.rolls];
           check(
@@ -370,9 +396,16 @@ export async function checkService(
             "Введите сумму по каждой группе костей без бонуса",
           );
           const best = attempts.reduce((a, b) =>
-            rolled(formula, b)! > rolled(formula, a)! ? b : a,
+            (
+              p.mode === "dis"
+                ? rolled(formula, b)! < rolled(formula, a)!
+                : rolled(formula, b)! > rolled(formula, a)!
+            )
+              ? b
+              : a,
           );
-          if (c.advantage) p.attempts = attempts;
+          if (twice) p.attempts = attempts;
+          if (digital) p.faces = faces;
           const sum = rolled(formula, best);
           check(sum !== null);
           p.order =
@@ -489,6 +522,7 @@ export async function checkService(
               );
               if (original) bag.original![item] -= original;
               p.spent = {
+                waived: bag.waivers?.includes(item),
                 original,
                 item,
                 qty,
@@ -499,6 +533,7 @@ export async function checkService(
               bag.items[item] -= qty;
               if (!bag.items[item]) {
                 delete bag.items[item];
+                bag.waivers = bag.waivers?.filter((k) => k !== item);
                 bag.equipped = bag.equipped.filter((i) => i !== item);
               }
               await q("UPDATE vitality SET bag=$1 WHERE room=$2 AND hero=$3", [
@@ -597,6 +632,7 @@ export async function checkService(
               if (left) bag.items[a.item] = left;
               else {
                 delete bag.items[a.item];
+                bag.waivers = bag.waivers?.filter((k) => k !== a.item);
                 bag.equipped = bag.equipped.filter((v) => v !== a.item);
               }
               await q("UPDATE vitality SET bag=$1 WHERE room=$2 AND hero=$3", [
@@ -614,6 +650,8 @@ export async function checkService(
               );
               if (!row) continue;
               const bag: Bag = row.bag;
+              if (p.spent.waived && !bag.waivers?.includes(item))
+                (bag.waivers ??= []).push(item);
               if (p.spent.original && bag.original)
                 bag.original[item] =
                   (bag.original[item] ?? 0) + p.spent.original;
@@ -657,7 +695,9 @@ export async function checkService(
               {
                 advantage: c.advantage
                   ? "Проверка с преимуществом"
-                  : "Обычная проверка",
+                  : c.disadvantage
+                    ? "Проверка с помехой"
+                    : "Обычная проверка",
                 start: waiting ? "Открыто событие" : "Начата проверка",
                 assign: "Исполнитель · " + c.participants[0]?.name,
                 finish:

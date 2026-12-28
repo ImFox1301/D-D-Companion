@@ -98,6 +98,7 @@ export async function roomService(
   await q(
     "ALTER TABLE vitality ADD COLUMN IF NOT EXISTS dead boolean DEFAULT false",
   );
+  await q("ALTER TABLE room_events ADD COLUMN IF NOT EXISTS fx jsonb");
   const economy = await economyService(q, log);
   await q(
     "CREATE TABLE IF NOT EXISTS party_loot(id uuid PRIMARY KEY,room uuid REFERENCES rooms(id),sender uuid,hero_name text,items jsonb)",
@@ -214,7 +215,8 @@ export async function roomService(
       ).length > 0;
     if (a === "previewRoll") {
       check(master && fighting, "Только для мастера в бою", 403);
-      return { values: throwDice(b.formula) };
+      const faces: number[] = [];
+      return { values: throwDice(b.formula, faces), faces };
     }
     if (fighting) {
       check(
@@ -492,6 +494,23 @@ export async function roomService(
                   (b.formula ? " · " + b.formula : ""),
                 b.id,
               );
+              if (b.formula)
+                await q(
+                  "UPDATE room_events SET fx=$1 WHERE room=$2 AND id=$3",
+                  [
+                    JSON.stringify({
+                      kind: b.delta < 0 ? "damage" : "heal",
+                      title:
+                        (b.delta < 0 ? "Урон · " : "Лечение · ") + fullName(h),
+                      formula: b.formula,
+                      values: b.rolls,
+                      total: Math.abs(b.delta),
+                      target: s.hero,
+                    }),
+                    id,
+                    b.id,
+                  ],
+                );
             }
           } else check(false);
         }
@@ -776,7 +795,7 @@ export async function roomService(
       : [];
     const events = visible
       ? await q(
-          "SELECT id,at,text,notice FROM room_events WHERE room=$1 ORDER BY at DESC LIMIT 100",
+          "SELECT id,at,text,notice,fx FROM room_events WHERE room=$1 ORDER BY at DESC LIMIT 100",
           [id],
         )
       : [];

@@ -116,13 +116,26 @@ export function usePower(
         "Нужна живая цель с 0 ОЗ в пределах 5 футов",
       );
       const hero = member(target.id)!.character;
+      const roll = d20(cmd.roll);
+      b.fx = {
+        kind: "roll",
+        title: "Поглощение жизни · Телосложение",
+        values: [roll],
+      };
       const total =
-        d20(cmd.roll) +
-        mod(hero.values[2]) +
-        (hero.classId === "fighter" ? 2 : 0);
+        roll + mod(hero.values[2]) + (hero.classId === "fighter" ? 2 : 0);
       detail = target.name + " · Телосложение " + total + " против 10";
       if (total < 10) {
-        const heal = cmd.heal ?? throwDice("3к6")[0];
+        const faces: number[] = [];
+        const heal = cmd.heal ?? throwDice("3к6", faces)[0];
+        b.fx = {
+          kind: "heal",
+          title: "Поглощение жизни · " + roll + " на к20",
+          values: [heal],
+          formula: "3к6",
+          faces,
+          extra: [roll],
+        };
         valid(
           Number.isInteger(heal) && heal >= 3 && heal <= 18,
           "Введите сумму 3к6",
@@ -145,7 +158,9 @@ export function usePower(
                 .find((x) => x.startsWith("Скрытность"))
                 ?.match(/[+-]?\d+/)?.[0] ?? actor.dex,
             );
-      const total = d20(cmd.roll) + bonus;
+      const roll = d20(cmd.roll);
+      const total = roll + bonus;
+      b.fx = { kind: "roll", title: "Скрытность", values: [roll], total };
       const hidden = b.fighters.filter((f) => {
         if (!f.user || f.dead) return false;
         const h = member(f.id)!.character;

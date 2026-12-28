@@ -23,7 +23,12 @@ import {
   hit,
 } from "../src/battle.js";
 import { uuid, fullName, type Member } from "../src/rooms.js";
-import { heroAttacks, type Item, type Bag } from "../src/equipment.js";
+import {
+  penalties,
+  heroAttacks,
+  type Item,
+  type Bag,
+} from "../src/equipment.js";
 import { mod, signed } from "../src/rules.js";
 import { rolled } from "../src/dice.js";
 import { gates } from "./gates.js";
@@ -104,6 +109,7 @@ export async function battleService(
           f.ac = m.character.ac;
           f.hp = m.hp;
           f.dead = !!m.dead;
+          f.gear = penalties(m.character, m.bag, catalog);
           f.attacks = heroAttacks(m.character, m.bag, catalog);
           if (f.hp) {
             f.stable = false;
@@ -272,6 +278,7 @@ export async function battleService(
         409,
       );
     delete b.rollFeedback;
+    delete b.fx;
     if (op === "undo") {
       owner();
       check(b.phase === "active", "Бой не идёт", 409);
@@ -420,7 +427,8 @@ export async function battleService(
         )
           continue;
         const dex = mod(h.values[1]),
-          d = die();
+          gear = penalties(h, m.bag, catalog),
+          d = gear.blocked ? Math.min(die(), die()) : die();
         b.undo[h.id] ??= {
           hp: 0,
           items: [],
@@ -439,6 +447,7 @@ export async function battleService(
           initiative: d + dex,
           dex,
           die: d,
+          gear,
           attacks: heroAttacks(h, m.bag, catalog),
           sequence: [],
           bonus: h.classId === "fighter",
@@ -594,6 +603,10 @@ export async function battleService(
         check(["attack", "use", "bonus", "cast"].includes(action));
         if (action === "cast") {
           const m = member(actor.id)!;
+          check(
+            !actor.gear?.blocked,
+            "Снимите доспех или щит без владения для использования магии",
+          );
           const spell = spellbook(m.character, m.bag).spells.find(
             (s) => s.id === cmd!.spell,
           );
@@ -645,6 +658,7 @@ export async function battleService(
                   b.turnMode ?? (advantage(b, actor) ? "adv" : "normal"),
                   action === "attack" &&
                     closeAttack(actor.attacks[cmd.attack]?.key),
+                  action === "attack",
                 )
               : undefined,
         };
@@ -671,6 +685,7 @@ export async function battleService(
             cmd.mode,
             b.request.op === "attack" &&
               closeAttack(actor.attacks[b.request.attack!]?.key),
+            b.request.op === "attack",
           );
         note =
           actor.name +
@@ -766,12 +781,15 @@ export async function battleService(
         const weapon = target.attacks.find((a) => closeAttack(a.key));
         check(weapon, "Нет оружия ближнего боя");
         const mode = effectiveMode(b, target, actor, "normal");
-        const r = hit(
-          mode === "normal" ? [die()] : [die(), die()],
+        const reactions = mode === "normal" ? [die()] : [die(), die()];
+        b.fx = {
+          kind: "attack",
+          title: "Провоцированная атака",
+          values: reactions,
           mode,
-          weapon.bonus,
-          actor.ac,
-        );
+          target: actor.id,
+        };
+        const r = hit(reactions, mode, weapon.bonus, actor.ac);
         target.reaction = false;
         const formula = r.critical ? critical(weapon.formula) : weapon.formula;
         const damage = r.hit
@@ -889,6 +907,11 @@ export async function battleService(
               passed: cmd.roll >= 10,
               label: "Спасбросок от смерти",
             };
+          b.fx = {
+            kind: "roll",
+            title: "Спасбросок от смерти",
+            values: [cmd.roll],
+          };
           actor.dead = actor.failure >= 3;
           actor.stable = actor.success >= 3;
           note = actor.name + " · спасбросок от смерти · " + cmd.roll;
@@ -897,12 +920,22 @@ export async function battleService(
           const p = b.pending,
             t = units.find((x) => x.id === p.target)!;
           check(op === "damage" && t && !t.dead, "Ожидается урон");
+          const faces: number[] = [];
           if (digital && !/^\d+$/.test(p.formula))
-            cmd.rolls = throwDice(p.formula);
+            cmd.rolls = throwDice(p.formula, faces);
           const total = /^\d+$/.test(p.formula)
             ? Number(p.formula)
             : rolled(p.formula, cmd.rolls);
           check(total !== null, "Проверьте кости урона");
+          b.fx = {
+            kind: p.heal ? "heal" : "damage",
+            title: p.name + " → " + t.name,
+            target: t.id,
+            formula: p.formula,
+            values: dice(p.formula) ? cmd.rolls : [],
+            faces,
+            total: Math.max(total, 0),
+          };
           const before = t.hp;
           health(t, (p.heal ? 1 : -1) * Math.max(total, 0), p.critical);
           if (
@@ -934,6 +967,10 @@ export async function battleService(
               !target.dead &&
               b.actions.includes("*"),
             "Цель недоступна",
+          );
+          check(
+            !actor.gear?.blocked,
+            "Снимите доспех или щит без владения для использования магии",
           );
           const spell = spellbook(m.character, m.bag).spells.find(
             (s) => s.id === cmd!.spell,
@@ -996,6 +1033,19 @@ export async function battleService(
               dc +
               (lands ? " · провал" : " · успех");
           }
+          b.fx = {
+            kind: "magic",
+            title: spell.name + " → " + target.name,
+            target: target.id,
+            spell: spell.id,
+            values:
+              spell.kind === "attack"
+                ? cmd.rolls
+                : spell.kind === "save"
+                  ? [cmd.roll]
+                  : [],
+            mode: spell.kind === "attack" ? cmd.mode : undefined,
+          };
           if (spell.level) {
             m.bag.slots--;
             b.undo[m.character.id].slots--;
@@ -1087,6 +1137,13 @@ export async function battleService(
                 ? "попадание"
                 : "промах");
           if (extra) note = extra.note + " · " + note;
+          b.fx = {
+            kind: "attack",
+            title: a.name + " → " + target.name,
+            target: target.id,
+            values: cmd.rolls,
+            mode: cmd.mode,
+          };
           const rush = charges[actor.monster ?? ""];
           if (cmd.charge === true) {
             check(
@@ -1097,8 +1154,11 @@ export async function battleService(
             b.moved = Math.max(distance, b.moved ?? 0);
             if (r.hit) {
               const h = member(target.id)!.character;
+              const saves = [savingDie(cmd.save)];
+              if (target.gear?.blocked) saves.push(savingDie(cmd.secondSave));
+              b.fx.extra = saves;
               const save =
-                savingDie(cmd.save) +
+                Math.min(...saves) +
                 mod(h.values[0]) +
                 (h.classId === "fighter" ? 2 : 0);
               if (save < rush[0]) target.prone = true;
@@ -1142,6 +1202,13 @@ export async function battleService(
             );
             const m = member(actor.id)!;
             const before = actor.hp;
+            b.fx = {
+              kind: "heal",
+              title: "Второе дыхание",
+              formula: "1к10",
+              values: [cmd.roll],
+              total: cmd.roll + m.character.level,
+            };
             health(actor, cmd.roll + m.character.level);
             note =
               actor.name +
@@ -1174,7 +1241,17 @@ export async function battleService(
             recipient = member(target.id)!;
           check(catalog.some((i) => i.id === cmd!.item && i.usable));
           const count = catalog.find((i) => i.id === cmd!.item)?.dice;
-          if (digital && count) cmd.roll = throwDice(count + "к4")[0];
+          const faces: number[] = [];
+          if (digital && count) cmd.roll = throwDice(count + "к4", faces)[0];
+          if (count)
+            b.fx = {
+              kind: "heal",
+              title: "Зелье",
+              target: target.id,
+              formula: count + "к4",
+              values: [cmd.roll],
+              faces,
+            };
           const event = m.bag.finds?.[cmd.item]?.at(-1)?.event;
           const original = m.bag.original?.[cmd.item] === m.bag.items[cmd.item];
           const slots = recipient.bag.slots;

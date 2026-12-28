@@ -18,6 +18,10 @@ export const kinds = {
   potion: "Зелья",
 };
 export type Item = {
+  training?: "simple" | "martial" | "free";
+  heavy?: boolean;
+  minStrength?: number;
+  noisy?: boolean;
   usable?: boolean;
   icon?: string;
   addStat?: boolean;
@@ -43,6 +47,7 @@ export type Pack = {
   items: Item[];
 };
 export type Bag = {
+  waivers?: string[];
   original?: Record<string, number>;
   prepared?: string[];
   elfSpell?: string;
@@ -88,6 +93,17 @@ function armor(
     ac,
     dex,
     shield: id === "shield",
+    minStrength:
+      id === "chain" ? 13 : ["splint", "plate"].includes(id) ? 15 : 0,
+    noisy: [
+      "padded",
+      "scale",
+      "halfplate",
+      "ring",
+      "chain",
+      "splint",
+      "plate",
+    ].includes(id),
   };
 }
 function weapon(
@@ -103,6 +119,16 @@ function weapon(
     damage,
     stat,
     twoHanded,
+    heavy: [
+      "glaive",
+      "greataxe",
+      "greatsword",
+      "halberd",
+      "maul",
+      "pike",
+      "heavycrossbow",
+      "longbow",
+    ].includes(id),
     kind: "weapon",
     description:
       damage +
@@ -280,6 +306,104 @@ export function equip(b: Bag, item: Item, catalog: Item[]) {
   });
   b.equipped.push(item.id);
 }
+export function proficiency(h: Character, b: Bag, i: Item) {
+  const simple = [
+    "club",
+    "dagger",
+    "greatclub",
+    "axe",
+    "javelin",
+    "hammer",
+    "mace",
+    "staff",
+    "sickle",
+    "spear",
+    "lightcrossbow",
+    "dart",
+    "shortbow",
+    "sling",
+  ];
+  const trained =
+    i.training === "free" ||
+    h.classId === "fighter" ||
+    (h.classId === "wizard"
+      ? ["dagger", "dart", "sling", "staff", "lightcrossbow"].includes(i.id)
+      : i.training === "simple" ||
+        simple.includes(i.id) ||
+        (h.classId === "rogue" &&
+          ["rapier", "handcrossbow", "longsword", "shortsword"].includes(
+            i.id,
+          ))) ||
+    (h.race === "elf" &&
+      ["longsword", "shortsword", "shortbow", "longbow"].includes(i.id)) ||
+    (h.race === "dwarf" &&
+      ["battleaxe", "axe", "hammer", "warhammer"].includes(i.id));
+
+  const exempt = !!b.waivers?.includes(i.id);
+  const group = i.shield
+    ? "Щит"
+    : i.dex === "none"
+      ? "Тяжёлая броня"
+      : i.dex === "limited"
+        ? "Средняя броня"
+        : "Лёгкая броня";
+  const armor =
+    h.classId === "fighter" ||
+    (h.classId === "cleric" && (i.shield || i.dex !== "none")) ||
+    (h.classId === "rogue" && !i.shield && i.dex === "full") ||
+    i.training === "free";
+  const known = !!(exempt || (i.kind === "weapon" ? trained : armor));
+  const slow =
+    !exempt && h.values[0] < (i.minStrength ?? 0) && h.race !== "dwarf";
+  const heavy = !exempt && i.heavy && h.race === "halfling";
+  const blocked = i.kind === "armor" && !known;
+  const stealth = !exempt && i.noisy;
+  return {
+    trained: known,
+    slow,
+    heavy,
+    blocked,
+    stealth,
+    info: [
+      i.kind === "armor"
+        ? group
+        : i.training === "simple" || simple.includes(i.id)
+          ? "Простое оружие"
+          : i.training === "free"
+            ? "Без требований"
+            : "Воинское оружие",
+      exempt
+        ? "Ограничения сняты мастером"
+        : known
+          ? "Есть владение"
+          : blocked
+            ? "Нет владения. Помеха на атаки, проверки и спасброски Силы и Ловкости. Магия недоступна"
+            : "Без бонуса мастерства к атаке",
+      !exempt && i.minStrength
+        ? "Сила " + i.minStrength + " (у героя " + h.values[0] + ")"
+        : null,
+      slow && "Скорость −10 фт.",
+      heavy && "Тяжёлое оружие · помеха на атаку",
+      stealth && "Помеха на Скрытность",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+export function penalties(h: Character, b: Bag, catalog: Item[]) {
+  const worn = catalog
+    .filter((i) => b.equipped.includes(i.id))
+    .map((i) => proficiency(h, b, i));
+  const blocked = worn.some((i) => i.blocked);
+  return {
+    blocked,
+    stealth: worn.some((i) => i.stealth),
+    attack: blocked || worn.some((i) => i.heavy),
+    speed:
+      (["halfling", "dwarf"].includes(h.race) ? 25 : 30) -
+      (worn.some((i) => i.slow) ? 10 : 0),
+  };
+}
 export function geared(h: Character, b: Bag, catalog: Item[]) {
   const dex = mod(h.values[1]),
     str = mod(h.values[0]);
@@ -314,35 +438,7 @@ export function heroAttacks(h: Character, b: Bag, catalog: Item[]) {
     .map((i) => {
       const m =
         i.stat === "dex" ? dex : i.stat === "best" ? Math.max(str, dex) : str;
-      const simple = [
-        "club",
-        "dagger",
-        "greatclub",
-        "axe",
-        "javelin",
-        "hammer",
-        "mace",
-        "staff",
-        "sickle",
-        "spear",
-        "lightcrossbow",
-        "dart",
-        "shortbow",
-        "sling",
-      ];
-      const trained =
-        h.classId === "fighter" ||
-        (h.classId === "wizard"
-          ? ["dagger", "dart", "sling", "staff", "lightcrossbow"].includes(i.id)
-          : simple.includes(i.id) ||
-            (h.classId === "rogue" &&
-              ["rapier", "handcrossbow", "longsword", "shortsword"].includes(
-                i.id,
-              ))) ||
-        (h.race === "elf" &&
-          ["longsword", "shortsword", "shortbow", "longbow"].includes(i.id)) ||
-        (h.race === "dwarf" &&
-          ["battleaxe", "axe", "hammer", "warhammer"].includes(i.id));
+      const trained = proficiency(h, b, i).trained;
       const parsed = dice(i.damage)!;
       const extra = parsed.bonus + (i.addStat === false ? 0 : m);
       return {

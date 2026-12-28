@@ -10,6 +10,7 @@ import {
   coins,
   isCoin,
   geared,
+  penalties,
   equip,
   slotMax,
   type Item,
@@ -45,6 +46,21 @@ function custom(i: Item, source: string): Item {
   if (i.icon) {
     ensure(validIcon(i.icon), "Некорректная иконка");
     item.icon = i.icon;
+  }
+  if (i.kind !== "supply") {
+    ensure(!i.training || ["free", "simple", "martial"].includes(i.training));
+    item.training = i.training;
+    if (i.kind === "weapon") item.heavy = i.heavy === true;
+    else {
+      ensure(
+        i.minStrength === undefined ||
+          (Number.isInteger(i.minStrength) &&
+            i.minStrength >= 0 &&
+            i.minStrength <= 30),
+      );
+      item.minStrength = i.minStrength;
+      item.noisy = i.noisy === true;
+    }
   }
   if (i.kind === "weapon") {
     ensure(
@@ -297,6 +313,7 @@ export async function economyService(
       } else if (total) m.bag.items[item] = total;
       else {
         delete m.bag.items[item];
+        m.bag.waivers = m.bag.waivers?.filter((id) => id !== item);
         m.bag.equipped = m.bag.equipped.filter((v) => v !== item);
       }
     }
@@ -367,6 +384,27 @@ export async function economyService(
         );
         m.bag.slots++;
         message = name(m) + " · мастер вернул ячейку";
+      } else if (op === "waiver") {
+        ensure(master, "Только для мастера", 403);
+        const target = find(userId);
+        ensure(
+          target.character.id === cmd.characterId &&
+            target.bag.items[item] > 0 &&
+            ["weapon", "armor"].includes(byId(item)?.kind ?? "") &&
+            typeof cmd.enabled === "boolean",
+          "Проверьте предмет и владельца",
+        );
+        target.bag.waivers = (target.bag.waivers ?? []).filter(
+          (v) => v !== item,
+        );
+        if (cmd.enabled) target.bag.waivers.push(item);
+        message =
+          name(target) +
+          " · " +
+          label(item) +
+          (cmd.enabled
+            ? " · ограничения сняты мастером"
+            : " · ограничения восстановлены");
       } else if (op === "grant" || op === "remove") {
         ensure(master, "Только для мастера", 403);
         const target = find(userId);
@@ -408,6 +446,11 @@ export async function economyService(
           const from = cmd.take ? other : actor,
             to = cmd.take ? actor : other;
           ensure(count(from, item) >= qty, "Недостаточно предметов", 409);
+          ensure(
+            !from.bag.waivers?.includes(item) || cmd.resetConfirmed === true,
+            "Подтвердите передачу без разрешения мастера",
+            409,
+          );
           message = tradeText(from, to, item, qty);
           if (other.active) await move(from, to, item, qty);
           else {
@@ -456,6 +499,10 @@ export async function economyService(
           if (book.elf.length) bag.elfSpell = cmd.elfSpell;
           message = name(actor) + " · подготовлена магия";
         } else if (op === "spendSlot") {
+          ensure(
+            !penalties(actor.character, bag, catalog).blocked,
+            "Нет владения бронёй или щитом",
+          );
           ensure(bag.slots > 0, "Нет доступных ячеек");
           bag.slots--;
           message = name(actor) + " · израсходована ячейка 1-го уровня";
@@ -543,6 +590,7 @@ export async function economyService(
       if (op === "grant" || op === "remove")
         await q("UPDATE room_events SET notice=$1 WHERE room=$2 AND id=$3", [
           JSON.stringify({
+            reason: cmd.reason?.trim?.() || undefined,
             hero: find(userId).character.id,
             op,
             label: label(item),

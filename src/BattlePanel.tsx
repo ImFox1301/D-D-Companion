@@ -1,3 +1,5 @@
+import { DiceStage, type Throw } from "./DiceStage";
+import { SpellDetail } from "./Spellbook";
 import { MonsterPowers } from "./MonsterPowers";
 import {
   conditions,
@@ -598,7 +600,10 @@ function Turn({ room, b, uid, send, book }: Playing) {
     (f) => f.id === (b.pending?.target ?? req?.target),
   );
   const owner = room.members.find((m) => m.character.id === actor.id);
-  const spells = owner ? spellbook(owner.character, owner.bag).spells : [];
+  const spells =
+    owner && !actor.gear?.blocked
+      ? spellbook(owner.character, owner.bag).spells
+      : [];
   const [key, pick] = useState(req?.spell ?? spells[0]?.id);
   const spell = spells.find((s) => s.id === key);
   const casting = spell && owner ? spellStats(spell, owner.character) : null;
@@ -614,6 +619,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
         ? "cast"
         : "use",
   );
+  const [preview, showPreview] = useState<Throw>();
   const [generated, fill] = useState({ key: 0, values: [] as number[] });
   const [rolling, setRolling] = useState(false);
   const [issue, warn] = useState("");
@@ -627,10 +633,19 @@ function Turn({ room, b, uid, send, book }: Playing) {
           setRolling(true);
           warn("");
           try {
-            const data = await api<{ values: number[] }>("rooms", {
-              roomId: room.id,
-              action: "previewRoll",
+            const data = await api<{ values: number[]; faces: number[] }>(
+              "rooms",
+              {
+                roomId: room.id,
+                action: "previewRoll",
+                formula,
+              },
+            );
+            showPreview({
+              kind: "roll",
+              title: "Бросок мастера",
               formula,
+              ...data,
             });
             fill({ key: generated.key + 1, values: data.values });
           } catch (e) {
@@ -728,6 +743,10 @@ function Turn({ room, b, uid, send, book }: Playing) {
           <summary>Карточка противника</summary>
           <Template m={currentMonster} />
         </details>
+      )}
+      {preview && <DiceStage key={generated.key} data={preview} />}
+      {mine && actor.gear?.blocked && (
+        <p>Магия недоступна · нет владения доспехом или щитом.</p>
       )}
       {mine && actor.prone && !!actor.hp && !req && !b.pending && (
         <button onClick={() => run("stand")}>Встать · половина скорости</button>
@@ -876,6 +895,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     ? " · к20" + signed(casting.bonus)
                     : " · Сл " + casting.dc}
                 </p>
+                <SpellDetail s={spell} h={owner.character} />
                 {mine && (
                   <label>
                     Цель заклинания
@@ -975,6 +995,9 @@ function Turn({ room, b, uid, send, book }: Playing) {
                       save: data.get("strSave")
                         ? Number(data.get("strSave"))
                         : undefined,
+                      secondSave: data.get("secondSave")
+                        ? Number(data.get("secondSave"))
+                        : undefined,
                       thrown: data.has("thrown"),
                       target: data.get("target"),
                       mode,
@@ -1046,6 +1069,18 @@ function Turn({ room, b, uid, send, book }: Playing) {
                               placeholder="к20 · бросит сервер"
                             />
                           </label>
+                          {targets.find((t) => t.id === aim)?.gear?.blocked && (
+                            <label>
+                              Второй спасбросок · помеха
+                              <input
+                                name="secondSave"
+                                type="number"
+                                min={1}
+                                max={20}
+                                placeholder="к20 · бросит сервер"
+                              />
+                            </label>
+                          )}
                         </>
                       )}
                     {master &&
@@ -1280,9 +1315,20 @@ export function LiveBattle(props: Playing) {
   const me = b.fighters.find((f) => f.user === uid);
   const cards = b.fighters.map((f, i) => (
     <div
-      className={"unit " + (!b.endsAt && i === b.index ? "turn" : "")}
+      className={
+        "unit " +
+        (f.monster ? "foe " : "ally ") +
+        (!b.endsAt && i === b.index ? "turn" : "")
+      }
       key={f.id}
     >
+      {b.fx?.target === f.id && (
+        <i
+          aria-hidden
+          key={b.revision}
+          className={"strikeFx " + b.fx.kind + " " + (b.fx.spell ?? "")}
+        />
+      )}
       <Effect hp={f.hp} />
       <span title={f.die + signed(f.dex)}>{f.initiative}</span>
       <div>
@@ -1291,7 +1337,7 @@ export function LiveBattle(props: Playing) {
           {f.name}
         </strong>
         <small>
-          {state(f)} {conditions(f)}{" "}
+          {f.monster ? "Противник" : "Союзник"} · {state(f)} {conditions(f)}{" "}
           {f.user && !room.members.find((m) => m.userId === f.user)?.active
             ? " · Неактивен"
             : ""}

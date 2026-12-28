@@ -130,7 +130,12 @@ export async function undoStep(q: Query, room: string, b: Battle) {
     step.revision,
   ]);
   await q("UPDATE battles SET data=$1 WHERE room=$2 AND id=$3", [
-    JSON.stringify({ ...step.previous, revision: b.revision + 1 }),
+    JSON.stringify({
+      ...step.previous,
+      fx: undefined,
+      rollFeedback: undefined,
+      revision: b.revision + 1,
+    }),
     room,
     b.id,
   ]);
