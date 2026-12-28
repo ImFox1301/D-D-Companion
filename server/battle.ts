@@ -46,6 +46,7 @@ type Undo = {
   slots: number;
   antitoxin?: number;
   wind?: boolean;
+  mageArmor?: boolean;
 };
 type Saved = Battle & { dynamicOpening?: boolean; undo: Record<string, Undo> };
 const die = () => randomInt(1, 21);
@@ -86,6 +87,7 @@ function addHeroes(
       slots: 0,
       antitoxin: m.bag.antitoxinUntil,
       wind: m.bag.windUsed,
+      mageArmor: m.bag.mageArmor,
     };
     const fighter: Fighter = {
       arrived: arriving || undefined,
@@ -148,8 +150,9 @@ export async function battleService(
   await q(
     "CREATE TABLE IF NOT EXISTS battles(id uuid PRIMARY KEY,room uuid REFERENCES rooms(id),data jsonb NOT NULL,created timestamptz DEFAULT clock_timestamp())",
   );
+  await q("DROP INDEX IF EXISTS live_battle");
   await q(
-    "CREATE UNIQUE INDEX IF NOT EXISTS live_battle ON battles(room) WHERE data->>'phase'='active'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS live_battle_location ON battles(room,(COALESCE(data->>'location',''))) WHERE data->>'phase'='active'",
   );
   await setupHistory(q);
   return async function battle(
@@ -200,11 +203,10 @@ export async function battleService(
         ]);
     }
     if (arrival) {
-      const live = rows.find(
+      for (const live of rows.filter(
         (b) =>
           b.phase === "active" && !!b.location && !b.endsAt && !b.resolution,
-      );
-      if (live) {
+      )) {
         const added = addHeroes(
           live,
           members,
@@ -234,8 +236,7 @@ export async function battleService(
       }
     }
     if (!cmd && master) {
-      const live = rows.find((b) => b.phase === "active");
-      if (live) {
+      for (const live of rows.filter((b) => b.phase === "active")) {
         const [last] = await q(
           "SELECT label FROM battle_steps WHERE battle=$1 ORDER BY revision DESC LIMIT 1",
           [live.id],
@@ -345,7 +346,11 @@ export async function battleService(
           409,
         );
         previous.title = draft.title;
-        previous.location = draft.location;
+        check(
+          locationKey(previous.location) === locationKey(draft.location),
+          "Нельзя переместить активный бой",
+          409,
+        );
         previous.monsters = draft.monsters;
         previous.exclude = exclude;
         if (previous.opening !== draft.opening) delete previous.dynamicOpening;
@@ -503,14 +508,20 @@ export async function battleService(
       if (!editing) {
         check(
           b.phase === "draft" &&
-            !rows.some((x) => x.phase === "active") &&
+            !rows.some(
+              (x) =>
+                x.phase === "active" &&
+                locationKey(x.location) === locationKey(b.location),
+            ) &&
             (autoStart ||
               !(
                 await q(
-                  "SELECT 1 FROM challenges WHERE room=$1 AND data->>'phase'='active' AND data->>'queued' IS DISTINCT FROM 'true'",
+                  "SELECT data->>'location' AS location FROM challenges WHERE room=$1 AND data->>'phase'='active' AND data->>'queued' IS DISTINCT FROM 'true'",
                   [room],
                 )
-              ).length),
+              ).some(
+                (x) => locationKey(x.location) === locationKey(b.location),
+              )),
           "Завершите текущее событие",
           409,
         );
@@ -613,6 +624,7 @@ export async function battleService(
         );
         const bag: Bag = row.bag;
         bag.windUsed = u.wind;
+        bag.mageArmor = u.mageArmor;
         bag.antitoxinUntil = u.antitoxin;
         bag.slots = Math.max(
           0,
@@ -715,8 +727,10 @@ export async function battleService(
           check(
             target &&
               !target.dead &&
-              (spell.kind === "manual" ||
-                !!target.user === (spell.kind === "heal")),
+              (spell.id === "armor"
+                ? !!target.user
+                : spell.kind === "manual" ||
+                  !!target.user === (spell.kind === "heal")),
             "Выберите подходящую цель",
           );
           check(["normal", "adv", "dis"].includes(cmd.mode));
@@ -1142,6 +1156,32 @@ export async function battleService(
                   : [],
             mode: spell.kind === "attack" ? cmd.mode : undefined,
           };
+          if (spell.id === "armor") {
+            const recipient = member(target.id);
+            check(
+              recipient &&
+                !catalog.some(
+                  (i) =>
+                    i.kind === "armor" &&
+                    !i.shield &&
+                    recipient.bag.equipped.includes(i.id),
+                ),
+              "Нужен герой без доспехов",
+            );
+            recipient.bag.mageArmor = true;
+            target.ac =
+              13 +
+              mod(recipient.character.values[1]) +
+              (catalog.find(
+                (i) => i.shield && recipient.bag.equipped.includes(i.id),
+              )?.ac ?? 0);
+            note += " · КД " + target.ac + " до отдыха";
+            await q("UPDATE vitality SET bag=$1 WHERE room=$2 AND hero=$3", [
+              JSON.stringify(recipient.bag),
+              room,
+              target.id,
+            ]);
+          }
           if (spell.level) {
             m.bag.slots--;
             b.undo[m.character.id].slots--;

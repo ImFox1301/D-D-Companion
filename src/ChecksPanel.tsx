@@ -1,3 +1,4 @@
+import { coins, isCoin } from "./equipment";
 import { ScenarioFiles } from "./ScenarioFiles";
 import { trackDrag, MoveScene } from "./PlaceDrag";
 import { CampaignMap } from "./CampaignMap";
@@ -861,8 +862,11 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
                       .filter((x) => x.heroId === p.id)
                       .map((x) => (
                         <p key={x.item}>
-                          {room.catalog.find((i) => i.id === x.item)?.name} ×{" "}
-                          {x.qty}
+                          {isCoin(x.item)
+                            ? coins[x.item]
+                            : room.catalog.find((i) => i.id === x.item)
+                                ?.name}{" "}
+                          × {x.qty}
                         </p>
                       ))}
                   </div>
@@ -1148,6 +1152,13 @@ function Result({ room, c, uid, send }: Props & { c: Challenge }) {
               </h3>
               {!c.awards.length && <p>Ничего не найдено</p>}
               {c.awards.map((a) => {
+                if (isCoin(a.item))
+                  return (
+                    <div className="row" key={a.heroId + a.item}>
+                      {c.participants.find((p) => p.id === a.heroId)?.name} ·{" "}
+                      {coins[a.item]} × {a.qty}
+                    </div>
+                  );
                 const i = room.catalog.find((v) => v.id === a.item)!;
                 return (
                   <div className="row" key={a.heroId + a.item}>
@@ -1558,9 +1569,14 @@ function Place({
   const [fold, setFold] = useState<string | null>(null),
     [sorting, sort] = useState<number | null>(null);
   const live = group.events.filter(isOpen);
-  const fighting = room.battles.some((e) => e.phase === "active");
+  const fighting = room.battles.some(
+    (e) => e.phase === "active" && locationKey(e.location) === group.key,
+  );
   const checking = room.challenges.some(
-    (e) => e.phase === "active" && !e.queued,
+    (e) =>
+      e.phase === "active" &&
+      !e.queued &&
+      locationKey(e.location) === group.key,
   );
   const matches = group.events.filter(
     (e) =>
@@ -1706,7 +1722,9 @@ function Place({
               {master && !active && (
                 <Quick key={e.revision} event={e} props={props} />
               )}
-              {master && <MoveScene event={e} room={room} send={send} />}
+              {master && !(active && battle) && (
+                <MoveScene event={e} room={room} send={send} />
+              )}
               {master && !active && !battle && e.auto && (
                 <p className="eventReason">
                   Автозапуск · {autoLabel(e.outcome)}
@@ -1758,9 +1776,15 @@ export function Checks(props: Props) {
   const { room } = props,
     master = room.role === "master";
   const { book, error } = useBook(room);
-  const fighting = room.battles.some((b) => b.phase === "active");
+  const fighting = new Set(
+    room.battles
+      .filter((b) => b.phase === "active")
+      .map((b) => locationKey(b.location)),
+  );
   const all = [
-    ...room.challenges.filter((c) => !fighting || c.phase !== "active"),
+    ...room.challenges.filter(
+      (c) => !fighting.has(locationKey(c.location)) || c.phase !== "active",
+    ),
     ...room.battles,
   ];
   const rank = new Map(room.eventOrder?.map((id, i) => [id, i]));

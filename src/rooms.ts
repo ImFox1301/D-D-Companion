@@ -27,6 +27,7 @@ export function local(m: { place?: string }, event: { location?: string }) {
   return locationKey(m.place) === locationKey(event.location);
 }
 export type Member = {
+  movedByMaster?: string;
   place?: string;
   dead?: boolean;
   bag: Bag;
@@ -74,6 +75,8 @@ export type Room = Listing & {
   customMonsters: import("./battle").Monster[];
   day: number;
   rests: number;
+  restBlocked?: boolean;
+  restVote?: { id: string; startedBy: string; agree: string[] };
   eventOrder?: string[];
   battles: import("./battle").Battle[];
   challenges: import("./checks").Challenge[];

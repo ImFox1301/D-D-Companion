@@ -1,3 +1,4 @@
+import { coins, isCoin } from "./equipment";
 import { useState } from "react";
 import { Pencil, Trash2, Plus, Check } from "lucide-react";
 import { ItemPicker, ItemDialog } from "./ItemPicker";
@@ -19,8 +20,10 @@ export function Rewards({
   return (
     <div className="rewards">
       {rows.map(({ t, i }) => {
-        const name =
-          catalog.find((x) => x.id === t.item)?.name ?? "Предмет недоступен";
+        const name = isCoin(t.item)
+          ? coins[t.item]
+          : (catalog.find((x) => x.id === t.item)?.name ??
+            "Предмет недоступен");
         const set = (v: Partial<Tier>) =>
           change(items.map((x, j) => (j === i ? { ...x, ...v } : x)));
         const valid =
@@ -113,6 +116,7 @@ export function Rewards({
       {picker !== null && (
         <ItemDialog title="Выберите предмет" close={() => show(null)}>
           <ItemPicker
+            withCoins
             catalog={catalog}
             pick={(item) => {
               if (picker === items.length)

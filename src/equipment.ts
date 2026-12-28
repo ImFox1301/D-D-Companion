@@ -57,6 +57,7 @@ export type Bag = {
   finds?: Record<string, { event: string; qty: number }[]>;
   items: Record<string, number>;
   equipped: string[];
+  mageArmor?: boolean;
   slots: number;
   antitoxinUntil?: number;
 };
@@ -410,7 +411,7 @@ export function geared(h: Character, b: Bag, catalog: Item[]) {
   const equipment = catalog.filter((i) => b.equipped.includes(i.id));
   const body = equipment.find((i) => i.kind === "armor" && !i.shield);
   const ac =
-    (body?.ac ?? 10) +
+    (body?.ac ?? (b.mageArmor ? 13 : 10)) +
     (body?.dex === "none"
       ? 0
       : body?.dex === "limited"

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { canJoin, sharedLineup } from "./checks.js";
 import type { Query } from "./accounts.js";
 import {
@@ -163,21 +164,41 @@ export async function locations(
       (!parent || accessible(parent))
     );
   }
+  const locked =
+    cmd.action === "place"
+      ? await q(
+          "SELECT data->>'location' AS location,data->'fighters' AS fighters FROM battles WHERE room=$1 AND data->>'phase'='active'",
+          [id],
+        )
+      : [];
+  function movable(path: string, user?: string) {
+    ensure(
+      !locked.some(
+        (b) =>
+          locationKey(b.location) === locationKey(path) &&
+          (path || !user || b.fighters.some((f: any) => f.user === user)),
+      ),
+      "Дождитесь окончания боя",
+      409,
+    );
+  }
   async function toggle(root: PlaceInfo, active: boolean) {
     ensure(!parentOf(root.path), "Меняйте активность верхней локации");
     const paths = places
       .filter((p) => p.path.split(separator)[0] === root.path)
       .map((p) => {
+        if (!active) movable(p.path);
         p.active = active;
         return p.path;
       });
     if (!active)
       await q(
-        "UPDATE vitality SET place=$3 WHERE room=$1 AND place=ANY($2::text[])",
+        "UPDATE vitality SET place=$3,moved_by_master=$4 WHERE room=$1 AND place=ANY($2::text[])",
         [
           id,
           paths,
           places.find((p) => p.active && !parentOf(p.path))?.path ?? "",
+          randomUUID(),
         ],
       );
     dirty = true;
@@ -206,28 +227,31 @@ export async function locations(
         409,
       );
       if (event.phase === "active") {
+        ensure(!combat, "Дождитесь окончания боя", 409);
+        movable(event.location ?? "");
+        movable(path);
         ensure(cmd.withParty === true, "Подтвердите перенос участников");
         if (target && !target.active)
           await toggle(find(target.path.split(separator)[0])!, true);
-        const heroes = combat
-          ? event.fighters.filter((f: any) => f.user)
-          : sharedLineup(event)
-            ? (
-                await q(
-                  "SELECT v.hero AS id,v.place,v.bag FROM vitality v JOIN seats s ON s.room=v.room AND s.hero=v.hero WHERE s.room=$1 AND s.state='joined' AND s.active AND NOT v.dead",
-                  [id],
-                )
-              ).filter((m) => canJoin(event, { place: m.place, bag: m.bag }))
-            : event.participants;
+        const heroes = sharedLineup(event)
+          ? (
+              await q(
+                "SELECT v.hero AS id,v.place,v.bag FROM vitality v JOIN seats s ON s.room=v.room AND s.hero=v.hero WHERE s.room=$1 AND s.state='joined' AND s.active AND NOT v.dead",
+                [id],
+              )
+            ).filter((m) => canJoin(event, { place: m.place, bag: m.bag }))
+          : event.participants;
+        const heroIds = heroes.map((h: any) => h.id);
+        if (locked.length)
+          for (const m of await q(
+            "SELECT place FROM vitality WHERE room=$1 AND hero=ANY($2::uuid[])",
+            [id, heroIds],
+          ))
+            movable(m.place);
         await q(
-          "UPDATE vitality SET place=$3 WHERE room=$1 AND hero=ANY($2::uuid[])",
-          [id, heroes.map((h: any) => h.id), path],
+          "UPDATE vitality SET place=$3,moved_by_master=$4 WHERE room=$1 AND hero=ANY($2::uuid[])",
+          [id, heroIds, path, randomUUID()],
         );
-        if (combat)
-          await q(
-            "UPDATE battle_steps SET previous=jsonb_set(previous,'{location}',to_jsonb($2::text)) WHERE battle=$1",
-            [event.id, path],
-          );
       }
       event.location = path;
       event.revision = (event.revision ?? 0) + 1;
@@ -270,11 +294,23 @@ export async function locations(
           "Дождитесь окончания боя",
           409,
         );
-      } else if (target && !target.active)
-        await toggle(find(target.path.split(separator)[0])!, true);
+      } else {
+        for (const row of await q(
+          "SELECT v.place,s.player FROM vitality v JOIN seats s ON s.room=v.room AND s.hero=v.hero WHERE s.room=$1 AND s.state='joined' AND ($2='*' OR s.player::text=$2)",
+          [id, cmd.userId],
+        ))
+          if (row.place !== path) movable(row.place, row.player);
+        if (target && !target.active)
+          await toggle(find(target.path.split(separator)[0])!, true);
+      }
       const rows = await q(
-        "UPDATE vitality v SET place=$3 FROM seats s WHERE v.room=$1 AND s.room=v.room AND s.hero=v.hero AND s.state='joined' AND ($2='*' OR s.player::text=$2) RETURNING v.hero",
-        [id, master ? cmd.userId : uid, target?.path ?? ""],
+        "UPDATE vitality v SET place=$3,moved_by_master=CASE WHEN v.place<>$3 THEN $4::uuid ELSE v.moved_by_master END FROM seats s WHERE v.room=$1 AND s.room=v.room AND s.hero=v.hero AND s.state='joined' AND ($2='*' OR s.player::text=$2) RETURNING v.hero",
+        [
+          id,
+          master ? cmd.userId : uid,
+          target?.path ?? "",
+          master ? randomUUID() : null,
+        ],
       );
       ensure(rows.length, "Участник не найден");
     } else {
@@ -328,6 +364,7 @@ export async function locations(
                 : (next ? next + separator : "") +
                   p.path.slice(path.length + separator.length);
             ensure(dest.length <= 512, "Слишком длинный путь");
+            if (drop || moving) movable(p.path);
             changes.set(p.path, dest);
             p.path = dest;
             if (moving) p.active = container?.active ?? target.active;
@@ -344,8 +381,8 @@ export async function locations(
             const fallback =
               places.find((p) => p.active && !parentOf(p.path))?.path ?? "";
             await q(
-              "UPDATE vitality SET place=$3 WHERE room=$1 AND place=ANY($2::text[])",
-              [id, [...changes.values()], fallback],
+              "UPDATE vitality SET place=$3,moved_by_master=$4 WHERE room=$1 AND place=ANY($2::text[])",
+              [id, [...changes.values()], fallback, randomUUID()],
             );
           }
           dirty = true;

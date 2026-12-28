@@ -41,6 +41,10 @@ export function Party({
   path: string;
   send?: Props["send"];
 }) {
+  if (
+    room.battles.some((b) => b.phase === "active" && local({ place: path }, b))
+  )
+    send = undefined;
   return (
     <div className="placeParty">
       {room.members
@@ -265,6 +269,18 @@ export function Places(props: Props) {
   }
 
   if (!places.length || !room.members.length) return null;
+  const blocked = (id: string) =>
+    room.members.some(
+      (m) =>
+        (id === "*" || id === m.userId) &&
+        m.place !== to &&
+        room.battles.some(
+          (b) =>
+            b.phase === "active" &&
+            local(m, b) &&
+            (m.place || b.fighters.some((f) => f.user === m.userId)),
+        ),
+    );
   return (
     <details className="mapPanel">
       <summary>
@@ -299,10 +315,12 @@ export function Places(props: Props) {
           </select>
         </label>
         <button
-          disabled={!!to && !places.some((p) => p.path === to)}
+          disabled={
+            blocked(who) || (!!to && !places.some((p) => p.path === to))
+          }
           onClick={() => send("place", { op: "move", path: to, userId: who })}
         >
-          Переместить
+          {blocked(who) ? "Дождитесь окончания боя" : "Переместить"}
         </button>
       </div>
     </details>

@@ -322,8 +322,14 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
             {effects.stealth && " · Помеха на Скрытность"}
             {effects.attack && " · Помеха на атаки оружием"}
           </p>
+          {bag.mageArmor && (
+            <p>Доспехи мага · до отдыха · действуют без брони</p>
+          )}
           <SkillSheet hero={h} />
           <Spellbook
+            castArmor={() =>
+              act("spendSlot", { spell: "armor" }, "Доспехи мага наложены")
+            }
             owner={owner}
             mine={mine}
             busy={room.battles.some((b) => b.phase === "active")}

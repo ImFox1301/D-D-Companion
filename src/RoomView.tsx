@@ -1,3 +1,4 @@
+import { locationKey } from "./rooms";
 import { Places } from "./Places";
 import { LegacyTraining } from "./Training";
 import { CharacterActions } from "./CharacterActions";
@@ -228,6 +229,10 @@ export function Rooms({
       clearNetworkError();
       update(result);
     } catch (e) {
+      if (n === seq.current && (e as any).status === 404 && current.current) {
+        location.hash = "rooms";
+        return;
+      }
       if (n === seq.current) report(e);
     }
   }
@@ -252,6 +257,10 @@ export function Rooms({
         ...params,
       });
       if (!mounted.current) return;
+      if (action === "deleteRoom") {
+        needsRefresh.current = true;
+        return;
+      }
       if (action === "leave") {
         location.hash = "rooms";
         return;
@@ -363,17 +372,36 @@ export function Rooms({
   };
   function cards(values: Listing[]) {
     return values.map((v) => (
-      <button className="card" key={v.id} onClick={() => open(v.id)}>
-        {v.private ? <Lock /> : <Globe />}
-        <div>
-          <b>{v.name}</b>
-          <p>
-            {captions[v.status]}
-            {v.private ? " · Приватная" : " · Публичная"}
-          </p>
-        </div>
-        <ChevronRight />
-      </button>
+      <div key={v.id}>
+        <button className="card" onClick={() => open(v.id)}>
+          {v.private ? <Lock /> : <Globe />}
+          <div>
+            <b>{v.name}</b>
+            <p>
+              {captions[v.status]}
+              {v.private ? " · Приватная" : " · Публичная"}
+            </p>
+          </div>
+          <ChevronRight />
+        </button>
+        {v.role === "master" && (
+          <button
+            className="danger"
+            onClick={() => {
+              if (
+                window.confirm(
+                  "Удалить комнату «" +
+                    v.name +
+                    "» навсегда? Сценарий, история и инвентари этой партии будут удалены. Персонажи и их кошельки сохранятся.",
+                )
+              )
+                void send("deleteRoom", { roomId: v.id, confirm: v.name });
+            }}
+          >
+            Удалить комнату
+          </button>
+        )}
+      </div>
     ));
   }
   const master = room?.role === "master";
@@ -850,6 +878,16 @@ export function Rooms({
                   (page === "overview" && !focusedBag)) && (
                   <Places room={room} uid={user.id} send={send} />
                 )}
+                {room.restVote && page !== "overview" && (
+                  <button
+                    className="activeChallenge"
+                    onClick={() => changeTab("overview")}
+                  >
+                    Короткий отдых · За {room.restVote.agree.length} из{" "}
+                    {room.members.filter((m) => m.active).length} · К
+                    голосованию
+                  </button>
+                )}
                 <LootToast room={room} uid={user.id} />
                 {page !== "checks" &&
                   room.battles
@@ -877,9 +915,16 @@ export function Rooms({
                       </button>
                     ))}
                 {page !== "checks" &&
-                  !room.battles.some((b) => b.phase === "active") &&
                   room.challenges
-                    .filter((c) => c.phase === "active")
+                    .filter(
+                      (c) =>
+                        c.phase === "active" &&
+                        !room.battles.some(
+                          (b) =>
+                            b.phase === "active" &&
+                            locationKey(b.location) === locationKey(c.location),
+                        ),
+                    )
                     .map((c) => (
                       <button
                         key={c.id}
@@ -930,7 +975,14 @@ export function Rooms({
                     <div className="pile">
                       {page === "overview" && (
                         <Rest
-                          key={room.day + "-" + room.rests}
+                          uid={user.id}
+                          key={
+                            room.day +
+                            "-" +
+                            room.rests +
+                            "-" +
+                            room.restVote?.id
+                          }
                           room={room}
                           send={send}
                         />

@@ -22,9 +22,16 @@ export async function rest(
   );
   const eligible = members.filter((m) => m.active && !m.dead && m.hp > 0);
   requireOk(eligible.length, "Нет активных героев в сознании");
+  const results: string[] = [];
+  await q(
+    "UPDATE vitality SET bag=bag-'mageArmor' WHERE room=$1 AND bag ? 'mageArmor'",
+    [room],
+  );
   for (const m of eligible) {
     const h = m.character,
       bag = m.bag;
+    delete bag.mageArmor;
+    const before = m.hp;
     if (long) {
       m.hp = h.hp;
       bag.spentDice = Math.max(
@@ -49,6 +56,17 @@ export async function rest(
         m.hp = Math.min(h.hp, m.hp + Math.max(0, roll + mod(h.values[2])));
         bag.spentDice = (bag.spentDice ?? 0) + 1;
       }
+      if (rolls.length)
+        results.push(
+          h.firstName +
+            " · к" +
+            classes[h.classId].die +
+            " → " +
+            rolls.join(", ") +
+            " · +" +
+            (m.hp - before) +
+            " ОЗ",
+        );
       if (entry?.recover) {
         requireOk(
           h.classId === "wizard" && !bag.recovered && bag.slots < slotMax(h),
@@ -66,12 +84,15 @@ export async function rest(
       h.id,
     ]);
   }
-  await q("UPDATE rooms SET day=$1,rests=$2 WHERE id=$3", [
+  await q("UPDATE rooms SET rest_vote=NULL,day=$1,rests=$2 WHERE id=$3", [
     long ? day + 1 : day,
     long ? 0 : rests + 1,
     room,
   ]);
   return long
     ? "Длительный отдых · день " + (day + 1)
-    : "Короткий отдых · " + (rests + 1) + " из 2";
+    : "Короткий отдых · " +
+        (rests + 1) +
+        " из 2" +
+        (results.length ? " · " + results.join(" / ") : "");
 }

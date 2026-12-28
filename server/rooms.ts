@@ -1,3 +1,6 @@
+import { randomInt } from "node:crypto";
+import { slotMax } from "../src/equipment.js";
+import { classes } from "../src/rules.js";
 import { exportScenario, importScenario } from "./scenario.js";
 import { locations } from "./places.js";
 import { local } from "../src/rooms.js";
@@ -63,6 +66,10 @@ export async function roomService(
   });
   // Only invalidate views. The authenticated API filters every new snapshot.
   async function notify(id: string, command?: Record<string, any>) {
+    if (command?.action === "deleteRoom") {
+      sockets.emit("refresh");
+      return;
+    }
     if (
       command?.action === "privacy" ||
       (command?.action === "create" && !command.private)
@@ -75,9 +82,13 @@ export async function roomService(
       [id],
     );
     if (
-      command?.action === "economy" &&
-      (["accept"].includes(command.op) ||
-        ["cp", "sp", "ep", "gp", "pp"].includes(command.item))
+      (command?.action === "check" &&
+        ["rollSelf", "finish", "close", "cancel", "delete", "reset"].includes(
+          command.op,
+        )) ||
+      (command?.action === "economy" &&
+        (["accept"].includes(command.op) ||
+          ["cp", "sp", "ep", "gp", "pp"].includes(command.item)))
     ) {
       const linked = await q(
         "WITH related AS (SELECT room FROM seats WHERE state='joined' AND hero IN (SELECT hero FROM seats WHERE room=$1 AND state='joined')) SELECT master AS uid FROM rooms WHERE id IN (SELECT room FROM related) UNION SELECT player FROM seats WHERE room IN (SELECT room FROM related)",
@@ -88,10 +99,10 @@ export async function roomService(
     if (ids.length) sockets.to(ids.map((x) => x.uid)).emit("refresh");
   }
   await q(
-    "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS places jsonb, ADD COLUMN IF NOT EXISTS event_notes jsonb NOT NULL DEFAULT '{}'",
+    "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS rest_vote jsonb, ADD COLUMN IF NOT EXISTS places jsonb, ADD COLUMN IF NOT EXISTS event_notes jsonb NOT NULL DEFAULT '{}'",
   );
   await q(
-    "ALTER TABLE vitality ADD COLUMN IF NOT EXISTS place text NOT NULL DEFAULT ''",
+    "ALTER TABLE vitality ADD COLUMN IF NOT EXISTS moved_by_master uuid, ADD COLUMN IF NOT EXISTS place text NOT NULL DEFAULT ''",
   );
   await q("ALTER TABLE room_events ADD COLUMN IF NOT EXISTS place text");
   async function log(
@@ -222,13 +233,31 @@ export async function roomService(
     const [r] = await q("SELECT * FROM rooms WHERE id=$1 FOR UPDATE", [id]);
     check(r, "Комната не найдена", 404);
     const master = r.master === uid;
-    const fighting =
-      (
-        await q(
-          "SELECT 1 FROM battles WHERE room=$1 AND data->>'phase'='active'",
-          [id],
-        )
-      ).length > 0;
+    if (a === "deleteRoom") {
+      check(master, "Только мастер может удалить комнату", 403);
+      check(b.confirm === r.name, "Подтвердите удаление комнаты");
+      for (const table of [
+        "party_loot",
+        "potion_requests",
+        "trades",
+        "battles",
+        "challenges",
+        "game_sessions",
+        "room_events",
+        "vitality",
+        "seats",
+      ])
+        await q("DELETE FROM " + table + " WHERE room=$1", [id]);
+      await q("DELETE FROM rooms WHERE id=$1", [id]);
+      return { id, deleted: true };
+    }
+    const liveBattles = await q(
+      "SELECT id,data FROM battles WHERE room=$1 AND data->>'phase'='active'",
+      [id],
+    );
+    const fighting = liveBattles.length > 0;
+    const inCombat = (place?: string) =>
+      liveBattles.some((x) => local({ place }, x.data));
     if (a === "previewRoll") {
       check(master && fighting, "Только для мастера в бою", 403);
       const faces: number[] = [];
@@ -237,7 +266,7 @@ export async function roomService(
     if (fighting) {
       check(
         !(
-          (a === "check" && b.op !== "save") ||
+          a === "voteRest" ||
           a === "rest" ||
           a === "approve" ||
           a === "revoke"
@@ -245,11 +274,17 @@ export async function roomService(
         "Сначала завершите бой",
         409,
       );
-      check(
-        !(a === "economy" && ["use", "spendSlot", "prepare"].includes(b.op)),
-        "Используйте карточку боя",
-        409,
-      );
+      if (a === "check" && b.op !== "save") {
+        const [event] = await q(
+          "SELECT data->>'location' AS location FROM challenges WHERE room=$1 AND id::text=$2",
+          [id, b.id],
+        );
+        check(
+          !event || !inCombat(event.location),
+          "Сначала завершите бой",
+          409,
+        );
+      }
     }
     const seat = async (player: string) =>
       (
@@ -410,6 +445,8 @@ export async function roomService(
       a !== "create" &&
       a !== "economy" &&
       a !== "battle" &&
+      a !== "voteRest" &&
+      a !== "previewHitDie" &&
       a !== "rest" &&
       a !== "potion" &&
       a !== "check"
@@ -553,7 +590,7 @@ export async function roomService(
     const visible = master || own?.state === "joined";
     const members = visible
       ? await q(
-          `SELECT s.player AS "userId", c.data AS character,c.wallet,v.place,v.bag,v.hp,v.dead,s.active FROM seats s JOIN characters c ON c.id=s.hero JOIN vitality v ON v.hero=s.hero AND v.room=s.room WHERE s.room=$1 AND s.state='joined' ORDER BY c.data->>'firstName',s.player`,
+          `SELECT s.player AS "userId", c.data AS character,c.wallet,v.place,v.moved_by_master AS "movedByMaster",v.bag,v.hp,v.dead,s.active FROM seats s JOIN characters c ON c.id=s.hero JOIN vitality v ON v.hero=s.hero AND v.room=s.room WHERE s.room=$1 AND s.state='joined' ORDER BY c.data->>'firstName',s.player`,
           [id],
         )
       : [];
@@ -582,11 +619,18 @@ export async function roomService(
         )
       : [];
     check(a !== "economy" || visible, "Нет доступа", 403);
+    const live = liveBattles.find((x) => local({ place: current }, x.data));
+    if (live)
+      check(
+        !(a === "economy" && ["use", "spendSlot", "prepare"].includes(b.op)),
+        "Используйте карточку боя",
+        409,
+      );
     const saveStep =
       fighting &&
       ((a === "battle" && b.op !== "undo") ||
         (a === "economy" && ["transfer", "accept"].includes(b.op)))
-        ? await recordStep(q, id, b)
+        ? await recordStep(q, id, b, a === "battle" ? b.id : live?.id)
         : undefined;
     const inventory = visible
       ? await economy.snapshot(
@@ -597,12 +641,8 @@ export async function roomService(
           master,
           a === "economy" ? b : undefined,
           false,
-          fighting
+          live
             ? async (catalog) => {
-                const [live] = await q(
-                  "SELECT id,data FROM battles WHERE room=$1 AND data->>'phase'='active'",
-                  [id],
-                );
                 check(
                   live &&
                     live.data.fighters[live.data.index].user === uid &&
@@ -634,10 +674,15 @@ export async function roomService(
       check(request, "Запрос закрыт", 409);
       if (b.op === "apply") {
         check(master, "Только мастер вводит бросок", 403);
-        check(!fighting, "Сначала завершите бой", 409);
+
         const actor = members.find((m) => m.character.id === request.actor),
           target = members.find((m) => m.character.id === request.target);
         check(actor && target, "Герой недоступен", 409);
+        check(
+          !inCombat(actor.place) && !inCombat(target.place),
+          "Сначала завершите бой",
+          409,
+        );
         await economy.snapshot(
           id,
           r.packs,
@@ -660,8 +705,82 @@ export async function roomService(
       ]);
       return room(uid, { action: "read", roomId: id });
     }
-    if (a === "rest") {
-      check(master, "Только мастер проводит отдых", 403);
+    const roster = members
+      .filter((m) => m.active)
+      .map((m) => m.character.id)
+      .sort();
+    let vote = r.rest_vote;
+    if (vote && visible && (vote.roster.join() !== roster.join() || fighting)) {
+      await q("UPDATE rooms SET rest_vote=NULL WHERE id=$1", [id]);
+      vote = null;
+    }
+    if (a === "previewHitDie") {
+      check(master, "Только мастер", 403);
+      const m = members.find(
+        (m) => m.active && !m.dead && m.hp && m.character.id === b.heroId,
+      );
+      check(
+        m && (m.bag.spentDice ?? 0) < m.character.level,
+        "Нет костей хитов",
+      );
+      return {
+        roll: randomInt(
+          1,
+          classes[m.character.classId as keyof typeof classes].die + 1,
+        ),
+      };
+    }
+    if (a === "rest" || a === "voteRest") {
+      if (a === "rest") check(master, "Только мастер проводит отдых", 403);
+      let plan = b;
+      if (a === "voteRest") {
+        const m = members.find((m) => m.userId === uid && m.active);
+        check(m && !master, "Голосуют активные игроки", 403);
+        check(
+          b.day === r.day && b.rests === r.rests && r.rests < 2,
+          "Проверьте число отдыхов",
+          409,
+        );
+        if (b.op === "start") {
+          check(!vote, "Голосование уже начато", 409);
+          vote = {
+            id: randomUUID(),
+            roster,
+            startedBy: fullName(m.character),
+            choices: {},
+          };
+        } else {
+          check(vote && vote.id === b.voteId, "Голосование уже завершено", 409);
+          if (b.op === "no") {
+            await q("UPDATE rooms SET rest_vote=NULL WHERE id=$1", [id]);
+            await log(id, "Короткий отдых отклонён · " + fullName(m.character));
+            return room(uid, { action: "read", roomId: id });
+          }
+          check(
+            b.op === "yes" && !vote.choices[m.character.id],
+            "Голос уже учтён",
+            409,
+          );
+        }
+        const count = b.count ?? 0;
+        check(
+          Number.isInteger(count) &&
+            count >= 0 &&
+            count <=
+              (!m.dead && m.hp
+                ? m.character.level - (m.bag.spentDice ?? 0)
+                : 0),
+          "Проверьте число костей хитов",
+        );
+        vote.choices[m.character.id] = {
+          count,
+          recover:
+            b.recover === true &&
+            m.character.classId === "wizard" &&
+            !m.bag.recovered,
+        };
+        plan = { op: "short", day: r.day, rests: r.rests, heroes: {} };
+      }
       check(
         !(
           await q(
@@ -672,7 +791,26 @@ export async function roomService(
         "Завершите проверку",
         409,
       );
-      await log(id, await rest(q, id, members, r.day, r.rests, b));
+      if (a === "voteRest") {
+        if (!roster.every((h) => vote.choices[h])) {
+          await q("UPDATE rooms SET rest_vote=$1 WHERE id=$2", [
+            JSON.stringify(vote),
+            id,
+          ]);
+          return room(uid, { action: "read", roomId: id });
+        }
+        for (const m of members.filter((m) => m.active)) {
+          const h = m.character,
+            choice = vote.choices[h.id];
+          plan.heroes[h.id] = {
+            rolls: Array.from({ length: choice.count }, () =>
+              randomInt(1, classes[h.classId as keyof typeof classes].die + 1),
+            ),
+            recover: choice.recover && m.bag.slots < slotMax(h),
+          };
+        }
+      }
+      await log(id, await rest(q, id, members, r.day, r.rests, plan));
       return room(uid, { action: "read", roomId: id });
     }
     check(a !== "battle" || visible, "Нет доступа", 403);
@@ -680,7 +818,7 @@ export async function roomService(
       visible &&
       ((a === "place" && b.op === "move") || a === "join" || a === "approve");
     // Resolve only the stored encounter, never a command supplied by the arriving player.
-    if (arrival && !fighting) {
+    if (arrival) {
       const arrivals = await q(
         "SELECT data FROM battles WHERE room=$1 AND data->>'phase'='draft' AND data->>'onEntry'='true' ORDER BY created",
         [id],
@@ -689,6 +827,7 @@ export async function roomService(
         const triggers = await gates(q, id, members, inventory.catalog);
         for (const { data: draft } of arrivals) {
           if (
+            inCombat(draft.location) ||
             !triggers.ready(draft) ||
             !members.some(
               (m) =>
@@ -811,8 +950,18 @@ export async function roomService(
           id: draft.id,
         });
       }
+      const occupied = new Set(
+        fresh.battles
+          .filter((x: any) => x.phase === "active")
+          .map((x: any) => locationKey(x.location)),
+      );
       for (const draft of fresh.battles as import("../src/battle.js").Battle[]) {
-        if (!triggered(draft) || !gatesNow.ready(draft)) continue;
+        if (
+          occupied.has(locationKey(draft.location)) ||
+          !triggered(draft) ||
+          !gatesNow.ready(draft)
+        )
+          continue;
         if (
           ((!draft.location ||
             fresh.members.some(
@@ -839,7 +988,8 @@ export async function roomService(
           );
           continue;
         }
-        return room(
+        occupied.add(locationKey(draft.location));
+        await room(
           uid,
           {
             action: "battle",
@@ -890,7 +1040,9 @@ export async function roomService(
         // Keep the slots of paused checks while the master reorders the visible cards.
         const paused = new Set(
           fighting
-            ? challenges.filter((c) => c.phase === "active").map((c) => c.id)
+            ? challenges
+                .filter((c) => c.phase === "active" && inCombat(c.location))
+                .map((c) => c.id)
             : [],
         );
         const source = ordered.find(
@@ -956,8 +1108,19 @@ export async function roomService(
       eventOrder,
       day: r.day,
       rests: r.rests,
+      restBlocked:
+        fighting || challenges.some((c) => c.phase === "active" && !c.queued),
+      restVote:
+        visible && vote
+          ? {
+              id: vote.id,
+              startedBy: vote.startedBy,
+              agree: Object.keys(vote.choices),
+            }
+          : undefined,
       challenges: challenges.filter(
-        (c) => here(c) && (master || !fighting || c.phase !== "active"),
+        (c) =>
+          here(c) && (master || !inCombat(c.location) || c.phase !== "active"),
       ),
       sessions,
       pendingCharacterId: own?.candidate ?? undefined,

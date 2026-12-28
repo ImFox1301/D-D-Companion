@@ -1,3 +1,57 @@
+.lootToast.rewardHeal {
+  --glow: #43daa1;
+}
+.lootToast.rewardHit {
+  --glow: #ff637d;
+}
+.lootToast:is(.rewardHeal, .rewardHit) {
+  border-color: var(--glow);
+  animation: rewardPulse 0.65s ease-out 2;
+}
+.lootToast:is(.rewardHeal, .rewardHit) strong {
+  color: var(--glow);
+}
+@keyframes rewardPulse {
+  from {
+    box-shadow: 0 0 42px var(--glow);
+    transform: translateY(-8px);
+  }
+  to {
+    box-shadow: 0 0 0 transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lootToast:is(.rewardHeal, .rewardHit) {
+    animation: none;
+  }
+}
+.circles {
+  display: flex;
+  gap: 10px;
+  margin: 12px 0;
+}
+.circles button {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 88px;
+  color: #c5abff;
+}
+.circles button:first-child:has(.lucide-sparkles) {
+  color: #65dfcb;
+}
+.circles small {
+  font-weight: bold;
+  font-size: 15px;
+}
+.circles button[aria-pressed="true"] {
+  border-color: currentColor;
+  background: #443765;
+}
+.circles button:disabled {
+  color: #aaa;
+  filter: grayscale(1);
+}
 .rooms {
   margin: 0 auto 44px;
   overflow-wrap: anywhere;

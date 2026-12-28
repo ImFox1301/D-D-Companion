@@ -1100,9 +1100,7 @@ it("проверяет цепочки событий, ход боя, откат 
       false,
     );
     await walk(house, 409);
-    await run(master, "place", { op: "move", path: house, userId: a.uid });
-    await walk(basement);
-    await walk(house, 409);
+    await run(master, "place", { op: "move", path: house, userId: a.uid }, 409);
     await run(master, "battle", {
       op: "delete",
       id: secondBattle,
@@ -1490,19 +1488,24 @@ it("проверяет цепочки событий, ход боя, откат 
     await step("end");
     await step("end");
     await step("undo", {}, a, 403);
-    for (const path of ["Дом", "Поле"]) {
-      const shifted = await run(master, "place", {
-        op: "event",
-        kind: "battle",
-        id: battle.id,
-        from: battle.location,
-        path,
-        phase: "active",
-        revision: battle.revision,
-        withParty: true,
-      });
-      battle = shifted.battles[0];
-      expect(battle.location).toBe(path);
+    {
+      const path = "Дом";
+      await run(
+        master,
+        "place",
+        {
+          op: "event",
+          kind: "battle",
+          id: battle.id,
+          from: battle.location,
+          path,
+          phase: "active",
+          revision: battle.revision,
+          withParty: true,
+        },
+        409,
+      );
+      expect((await run(master, "read")).battles[0].location).toBe("Поле");
       expect((await run(a, "read")).battles[0].id).toBe(battle.id);
     }
     await run(master, "place", { op: "save", path: "Поле", name: "Поляна" });

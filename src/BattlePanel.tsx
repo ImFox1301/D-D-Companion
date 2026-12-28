@@ -1,3 +1,4 @@
+import { Circles } from "./Spellbook";
 import { MasterNote } from "./Gates";
 import { local } from "./rooms";
 import { SpellDetail } from "./Spellbook";
@@ -199,10 +200,17 @@ export function Builder({
               placeholder="Засада на мосту"
             />
           </label>
-          <Location
-            value={gate.location}
-            change={(location) => change({ ...gate, location })}
-          />
+          {live ? (
+            <p>
+              {gate.location || "Вне локации"} · Перемещение недоступно до
+              окончания боя
+            </p>
+          ) : (
+            <Location
+              value={gate.location}
+              change={(location) => change({ ...gate, location })}
+            />
+          )}
           <div className="encounterHead">
             <h3>Противники · {monsters.length} / 50</h3>
             <button
@@ -658,6 +666,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
     owner && !actor.gear?.blocked
       ? spellbook(owner.character, owner.bag).spells
       : [];
+  const [circle, filterCircle] = useState<number>();
   const [key, pick] = useState(req?.spell ?? spells[0]?.id);
   const spell = spells.find((s) => s.id === key);
   const casting = spell && owner ? spellStats(spell, owner.character) : null;
@@ -915,7 +924,17 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     });
                 }}
               >
-                <b>Магия · ячеек I круга {owner.bag.slots}</b>
+                {mine && (
+                  <Circles
+                    owner={owner}
+                    level={circle}
+                    choose={(n) => {
+                      filterCircle(n);
+                      if (n !== undefined)
+                        pick(spells.find((s) => s.level === n)!.id);
+                    }}
+                  />
+                )}
                 {mine && (
                   <label>
                     Заклинание
@@ -924,11 +943,15 @@ function Turn({ room, b, uid, send, book }: Playing) {
                       value={key}
                       onChange={(e) => pick(e.target.value)}
                     >
-                      {spells.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} · {s.level ? "I круг" : "заговор"}
-                        </option>
-                      ))}
+                      {spells
+                        .filter(
+                          (s) => circle === undefined || circle === s.level,
+                        )
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} · {s.level ? "I круг" : "заговор"}
+                          </option>
+                        ))}
                     </select>
                   </label>
                 )}
@@ -948,8 +971,10 @@ function Turn({ room, b, uid, send, book }: Playing) {
                           (t) =>
                             !t.dead &&
                             !t.ethereal &&
-                            (spell.kind === "manual" ||
-                              !!t.user === (spell.kind === "heal")),
+                            (spell.id === "armor"
+                              ? !!t.user
+                              : spell.kind === "manual" ||
+                                !!t.user === (spell.kind === "heal")),
                         )
                         .map((t) => (
                           <option key={t.id} value={t.id}>
@@ -998,7 +1023,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     />
                   </label>
                 )}
-                {spell.kind === "manual" && (
+                {spell.kind === "manual" && spell.id !== "armor" && (
                   <p>Эффект разыгрывается за столом.</p>
                 )}
                 {master && spell.kind === "save" && generate("1к20")}

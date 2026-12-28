@@ -300,7 +300,7 @@ export async function economyService(
         "Недостаточно предметов или превышен лимит",
         409,
       );
-      if (n < 0 && !isCoin(item)) {
+      if (n < 0) {
         if (m.bag.original?.[item])
           m.bag.original[item] = Math.min(m.bag.original[item], total);
         // Most recent awards are consumed first. A later grant never recreates a spent award.
@@ -546,6 +546,24 @@ export async function economyService(
             "Нет владения бронёй или щитом",
           );
           ensure(bag.slots > 0, "Нет доступных ячеек");
+          if (cmd.spell === "armor") {
+            ensure(
+              spellbook(actor.character, bag).spells.some(
+                (s) => s.id === "armor",
+              ),
+              "Заклинание не подготовлено",
+            );
+            ensure(
+              !catalog.some(
+                (i) =>
+                  i.kind === "armor" &&
+                  !i.shield &&
+                  bag.equipped.includes(i.id),
+              ),
+              "Снимите доспехи",
+            );
+            bag.mageArmor = true;
+          }
           bag.slots--;
           message = name(actor) + " · израсходована ячейка 1-го уровня";
         } else {

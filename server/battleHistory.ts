@@ -43,10 +43,19 @@ export async function recordStep(
   q: Query,
   room: string,
   cmd: Record<string, any>,
+  battleId?: string,
 ) {
+  if (cmd.action === "economy" && cmd.op === "accept") {
+    const [trade] = await q(
+      "SELECT s.battle FROM battle_steps s JOIN battles b ON b.id=s.battle WHERE b.room=$1 AND s.trade::text=$2",
+      [room, cmd.tradeId],
+    );
+    battleId = trade?.battle;
+  }
+  if (!battleId) return;
   const [row] = await q(
-    "SELECT data FROM battles WHERE room=$1 AND data->>'phase'='active'",
-    [room],
+    "SELECT data FROM battles WHERE room=$1 AND id::text=$2 AND data->>'phase'='active'",
+    [room, battleId],
   );
   if (!row) return;
   const b: Battle = row.data;

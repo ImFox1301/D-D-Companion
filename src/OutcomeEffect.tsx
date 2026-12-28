@@ -28,12 +28,8 @@ export function useOutcomes(uid: string) {
     return () => clearTimeout(id);
   }, [toss]);
   const [flash, set] = useState<Flash>();
-  const last = useRef<Battle | undefined>(undefined),
-    sequence = useRef(0);
+  const sequence = useRef(0);
   function snapshot(room: Room) {
-    const previous = last.current;
-    const live = room.battles.find((b) => b.phase === "active");
-    last.current = live;
     const before = prior.current;
     prior.current = room;
     if (before?.id === room.id) {
@@ -42,12 +38,15 @@ export function useOutcomes(uid: string) {
       )?.fx;
       if (fx && (room.role === "master" || room.characterId === fx.target))
         show({ key: ++sequence.current, data: fx });
-      if (
-        live?.fx &&
-        previous?.id === live.id &&
-        live.revision > previous.revision
-      )
-        show({ key: ++sequence.current, data: live.fx });
+      for (const live of room.battles.filter((b) => b.phase === "active")) {
+        const previous = before.battles.find((x) => x.id === live.id);
+        if (
+          live?.fx &&
+          previous?.id === live.id &&
+          live.revision > previous.revision
+        )
+          show({ key: ++sequence.current, data: live.fx });
+      }
       for (const check of room.challenges) {
         const old = before.challenges.find((x) => x.id === check.id);
         if (
@@ -87,27 +86,24 @@ export function useOutcomes(uid: string) {
         }
       }
     }
-    const finished =
-      previous &&
-      room.battles.find((b) => b.id === previous.id && b.phase === "done");
-
-    if (
-      previous?.resolution &&
-      !finished &&
-      (!live?.resolution || previous.id !== live.id)
-    )
-      set(undefined);
-    const b = finished ?? live;
-    if (
-      b?.resolution &&
-      (b.id !== previous?.id || b.resolution !== previous.resolution)
-    ) {
-      set({
-        key: ++sequence.current,
-        label: outcomeName(b.resolution),
-        detail: b.title,
-        passed: b.resolution === "victory",
-      });
+    for (const b of room.battles) {
+      const previous =
+        before?.id === room.id
+          ? before.battles.find((x) => x.id === b.id && x.phase === "active")
+          : undefined;
+      if (b.phase !== "active" && !(previous && b.phase === "done")) continue;
+      if (previous?.resolution && !b.resolution) set(undefined);
+      if (
+        b?.resolution &&
+        (b.id !== previous?.id || b.resolution !== previous.resolution)
+      ) {
+        set({
+          key: ++sequence.current,
+          label: outcomeName(b.resolution),
+          detail: b.title,
+          passed: b.resolution === "victory",
+        });
+      }
     }
   }
   function rolled(room: Room, action: string, params: Record<string, unknown>) {

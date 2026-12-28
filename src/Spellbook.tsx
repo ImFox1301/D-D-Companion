@@ -1,3 +1,45 @@
+import { useState } from "react";
+import { Sparkles, Hexagon } from "lucide-react";
+import { slotMax } from "./equipment";
+export function Circles({
+  owner,
+  level,
+  choose,
+}: {
+  owner: Member;
+  level?: number;
+  choose: (n?: number) => void;
+}) {
+  const max = slotMax(owner.character),
+    slots = owner.bag.slots;
+  return (
+    <div className="circles">
+      {spellbook(owner.character, owner.bag).spells.some((s) => !s.level) && (
+        <button
+          type="button"
+          aria-pressed={level === 0}
+          onClick={() => choose(level === 0 ? undefined : 0)}
+        >
+          <Sparkles />
+          Заговоры <small>∞</small>
+        </button>
+      )}
+      {max > 0 && (
+        <button
+          type="button"
+          aria-pressed={level === 1}
+          disabled={!slots}
+          onClick={() => choose(level === 1 ? undefined : 1)}
+        >
+          <Hexagon />I круг{" "}
+          <small>
+            {slots} / {max}
+          </small>
+        </button>
+      )}
+    </div>
+  );
+}
 import type { Member } from "./rooms";
 import { spellbook, spellStats } from "./magic";
 import { signed } from "./rules";
@@ -46,9 +88,9 @@ const details: Record<string, [string, string, string, string]> = {
   ],
   armor: [
     "Ограждение",
-    "Касание · 8 часов",
+    "Касание · до ближайшего отдыха",
     "В, С, М",
-    "Выберите согласное существо без доспехов. При надевании брони эффект прекращается. Можно снять действием.",
+    "Выберите согласное существо без доспехов. В броне бонус не действует. Эффект заканчивается после короткого или длительного отдыха.",
   ],
   wave: [
     "Воплощение",
@@ -155,79 +197,102 @@ export function Spellbook({
   mine,
   busy,
   save,
+  castArmor,
 }: {
   owner: Member;
   mine: boolean;
   busy: boolean;
+  castArmor: () => void;
   save: (args: Record<string, unknown>) => void;
 }) {
   const { character: h, bag } = owner;
   const { spells, elf, racial, prepared, options, count } = spellbook(h, bag);
+  const [level, choose] = useState<number>();
   if (!spells.length) return null;
   return (
-    <details className="gates">
-      <summary>Магия · {spells.length}</summary>
-      {spells.map((s) => {
-        const stat = spellStats(s, h);
-        return (
-          <div key={s.id}>
-            <b>{s.name}</b> ·{" "}
-            {s.level ? "I круг" : s === racial ? "Заговор эльфа" : "Заговор"}{" "}
-            {stat.formula}{" "}
-            {s.kind === "attack"
-              ? " · к20" + signed(stat.bonus)
-              : s.kind === "save"
-                ? " · Сл " + stat.dc
-                : ""}
-            <br />
-            {s.desc}
-            <SpellDetail s={s} h={h} />
-          </div>
-        );
-      })}
-      {mine && !busy && (
-        <form
-          key={prepared.join() + racial?.id}
-          onSubmit={(e) => {
-            e.preventDefault();
-            const data = new FormData(e.currentTarget);
-            save({
-              prepared: data.getAll("prepared"),
-              elfSpell: data.get("elfSpell"),
-            });
-          }}
-        >
-          {elf.length > 0 && (
-            <label>
-              Заговор высшего эльфа
-              <select name="elfSpell" defaultValue={racial?.id}>
-                {elf.map((s) => (
-                  <option key={s.id} value={s.id}>
+    <>
+      <Circles owner={owner} level={level} choose={choose} />
+      <details className="gates" key={String(level)} open={level !== undefined}>
+        <summary>Магия · {spells.length}</summary>
+        {spells
+          .filter((s) => level === undefined || s.level === level)
+          .map((s) => {
+            const stat = spellStats(s, h);
+            return (
+              <div key={s.id}>
+                <b>{s.name}</b> ·{" "}
+                {s.level
+                  ? "I круг"
+                  : s === racial
+                    ? "Заговор эльфа"
+                    : "Заговор"}{" "}
+                {stat.formula}{" "}
+                {s.kind === "attack"
+                  ? " · к20" + signed(stat.bonus)
+                  : s.kind === "save"
+                    ? " · Сл " + stat.dc
+                    : ""}
+                <br />
+                {s.desc}
+                {mine && !busy && s.id === "armor" && (
+                  <button
+                    type="button"
+                    disabled={!bag.slots || bag.mageArmor}
+                    onClick={castArmor}
+                  >
+                    Наложить на себя · 1 ячейка
+                  </button>
+                )}
+                <SpellDetail s={s} h={h} />
+              </div>
+            );
+          })}
+        {mine && !busy && (
+          <form
+            key={prepared.join() + racial?.id}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const data = new FormData(e.currentTarget);
+              save({
+                prepared: data.getAll("prepared"),
+                elfSpell: data.get("elfSpell"),
+              });
+            }}
+          >
+            {elf.length > 0 && (
+              <label>
+                Заговор высшего эльфа
+                <select name="elfSpell" defaultValue={racial?.id}>
+                  {elf.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {count > 0 && (
+              <>
+                <p>
+                  Подготовьте до {count} заклинаний после длительного отдыха
+                </p>
+                {options.map((s) => (
+                  <label key={s.id} className="pack-check">
+                    <input
+                      type="checkbox"
+                      name="prepared"
+                      value={s.id}
+                      defaultChecked={prepared.includes(s.id)}
+                    />
                     {s.name}
-                  </option>
+                  </label>
                 ))}
-              </select>
-            </label>
-          )}
-          {count > 0 && (
-            <>
-              <p>Подготовьте до {count} заклинаний после длительного отдыха</p>
-              {options.map((s) => (
-                <label key={s.id} className="pack-check">
-                  <input
-                    type="checkbox"
-                    name="prepared"
-                    value={s.id}
-                    defaultChecked={prepared.includes(s.id)}
-                  />
-                  {s.name}
-                </label>
-              ))}
-            </>
-          )}
-          <button>Подготовить магию</button>
-        </form>
-      )}
-    </details>
+              </>
+            )}
+            <button>Подготовить магию</button>
+          </form>
+        )}
+      </details>
+    </>
   );
 }

@@ -1,3 +1,4 @@
+import { isCoin } from "../src/equipment.js";
 import { dice } from "../src/dice.js";
 import { randomUUID } from "node:crypto";
 import { base, type Pack, type Item } from "../src/equipment.js";
@@ -127,7 +128,8 @@ function references(
     entries.forEach((v, i) => {
       const p = path + "[" + i + "]";
       keys(v, p, ["item", "qty", "threshold"]);
-      v.item = item(v.item, p + ".item");
+      if (k === "tiers" || typeof v.item !== "string" || !isCoin(v.item))
+        v.item = item(v.item, p + ".item");
       need(
         Number.isInteger(v.qty) && v.qty >= 1 && v.qty <= 999,
         p + ".qty — количество от 1 до 999",

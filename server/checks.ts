@@ -1,3 +1,21 @@
+import { isCoin, type Coin } from "../src/equipment.js";
+async function changeWallet(
+  q: Query,
+  room: string,
+  hero: string,
+  coin: Coin,
+  qty: number,
+) {
+  const [updated] = await q(
+    "UPDATE characters SET wallet=jsonb_set(wallet,ARRAY[$2::text],to_jsonb((wallet->>$2)::bigint+$3::bigint)) WHERE id=$1 AND (wallet->>$2)::bigint+$3::bigint BETWEEN 0 AND 1000000000 AND NOT EXISTS(SELECT 1 FROM seats WHERE hero=$1 AND active AND room<>$4) RETURNING id",
+    [hero, coin, qty, room],
+  );
+  check(
+    updated,
+    "Проверьте баланс кошелька и участие героя в других комнатах",
+    409,
+  );
+}
 import { local, locationKey } from "../src/rooms.js";
 import { penalties } from "../src/equipment.js";
 import { throwDice } from "./roll.js";
@@ -197,7 +215,8 @@ export async function checkService(
                   Number.isInteger(t.qty) &&
                   t.qty > 0 &&
                   t.qty <= 999 &&
-                  catalog.some((i) => i.id === t.item),
+                  (catalog.some((i) => i.id === t.item) ||
+                    (legacy && typeof t.item === "string" && isCoin(t.item))),
                 "Укажите предмет, количество и порог от 1 до 20",
               );
               return { threshold, item: t.item, qty: t.qty };
@@ -620,8 +639,12 @@ export async function checkService(
             bag.finds ??= {};
             bag.finds[a.item] ??= [];
             bag.finds[a.item].push({ event: c.token, qty: a.qty });
-            bag.items[a.item] = (bag.items[a.item] ?? 0) + a.qty;
-            check(bag.items[a.item] <= 1e9, "Переполнение инвентаря");
+            if (isCoin(a.item))
+              await changeWallet(q, room, a.heroId, a.item, a.qty);
+            else {
+              bag.items[a.item] = (bag.items[a.item] ?? 0) + a.qty;
+              check(bag.items[a.item] <= 1e9, "Переполнение инвентаря");
+            }
             await q("UPDATE vitality SET bag=$1 WHERE room=$2 AND hero=$3", [
               JSON.stringify(bag),
               room,
@@ -696,6 +719,15 @@ export async function checkService(
                 "Награды уже использованы или переданы. Можно вернуть только оставшиеся вещи.",
                 409,
               );
+              if (isCoin(a.item)) {
+                if (a.qty > spent)
+                  await changeWallet(q, room, a.heroId, a.item, spent - a.qty);
+                await q(
+                  "UPDATE vitality SET bag=$1 WHERE room=$2 AND hero=$3",
+                  [JSON.stringify(bag), room, a.heroId],
+                );
+                continue;
+              }
               const left = (bag.items[a.item] ?? 0) - (a.qty - spent);
               check(left >= 0, "Требуется ручная корректировка остатков", 409);
               if (left) bag.items[a.item] = left;

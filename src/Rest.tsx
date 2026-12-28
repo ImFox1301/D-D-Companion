@@ -1,3 +1,4 @@
+import { api } from "./api";
 import { useState } from "react";
 import { Moon } from "lucide-react";
 import { classes, mod, signed } from "./rules";
@@ -5,16 +6,39 @@ import { slotMax } from "./equipment";
 import { type Room, fullName } from "./rooms";
 export function Rest({
   room,
+  uid,
   send,
 }: {
   room: Room;
+  uid: string;
   send: (action: string, params: Record<string, unknown>) => Promise<void>;
 }) {
   const [op, set] = useState("");
   const eligible = room.members.filter((m) => m.active && m.hp && !m.dead);
-  const busy = [...room.battles, ...room.challenges].some(
-    (c) => c.phase === "active" && !("queued" in c && c.queued),
-  );
+  const busy =
+    room.restBlocked ??
+    [...room.battles, ...room.challenges].some(
+      (c) => c.phase === "active" && !("queued" in c && c.queued),
+    );
+  const mine = room.members.find((m) => m.userId === uid && m.active);
+  const vote = room.restVote;
+  const [count, dice] = useState(0),
+    [recover, recovery] = useState(false),
+    [error, fail] = useState("");
+  const available =
+    mine && mine.hp && !mine.dead && mine.hp < mine.character.hp
+      ? mine.character.level - (mine.bag.spentDice ?? 0)
+      : 0;
+  function cast(op: string) {
+    void send("voteRest", {
+      op,
+      voteId: vote?.id,
+      day: room.day,
+      rests: room.rests,
+      count,
+      recover,
+    });
+  }
   return (
     <section>
       <h2>
@@ -22,6 +46,62 @@ export function Rest({
         День {room.day}
       </h2>
       <p>Коротких отдыхов осталось · {2 - room.rests} из 2</p>
+      {vote && (
+        <p>
+          {vote.startedBy} предлагает короткий отдых. За {vote.agree.length} из{" "}
+          {room.members.filter((m) => m.active).length} активных игроков.
+        </p>
+      )}
+      {mine && room.rests < 2 && (
+        <>
+          {busy ? (
+            <p>Сначала завершите событие.</p>
+          ) : vote?.agree.includes(mine.character.id) ? (
+            <p>Ваш голос учтён. Ждём остальных игроков.</p>
+          ) : (
+            <>
+              {available > 0 && (
+                <label>
+                  Потратить костей хитов · к
+                  {classes[mine.character.classId].die}{" "}
+                  {signed(mod(mine.character.values[2]))}
+                  <select value={count} onChange={(e) => dice(+e.target.value)}>
+                    {Array.from({ length: available + 1 }, (_, i) => (
+                      <option key={i} value={i}>
+                        {i || "Не тратить"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {mine.character.classId === "wizard" &&
+                !mine.bag.recovered &&
+                mine.bag.slots < slotMax(mine.character) && (
+                  <label className="pack-check">
+                    <input
+                      type="checkbox"
+                      checked={recover}
+                      onChange={(e) => recovery(e.target.checked)}
+                    />
+                    Магическое восстановление
+                  </label>
+                )}
+              <p>
+                При единогласном решении сервер бросит выбранные кости и
+                проведёт отдых.
+              </p>
+              <button
+                disabled={!eligible.length}
+                onClick={() => cast(vote ? "yes" : "start")}
+              >
+                {vote ? "За" : "Предложить короткий отдых"}
+              </button>
+            </>
+          )}
+          {vote && <button onClick={() => cast("no")}>Против</button>}
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
       {room.role === "master" &&
         (busy ? (
           <p>Сначала завершите событие.</p>
@@ -90,6 +170,31 @@ export function Rest({
                               min={1}
                               max={classes[h.classId].die}
                             />
+                            <button
+                              type="button"
+                              onClick={async (e) => {
+                                const input = e.currentTarget
+                                  .previousElementSibling as HTMLInputElement;
+                                try {
+                                  fail("");
+                                  const { roll } = await api<{ roll: number }>(
+                                    "rooms",
+                                    {
+                                      roomId: room.id,
+                                      action: "previewHitDie",
+                                      heroId: h.id,
+                                    },
+                                  );
+                                  input.value = String(roll);
+                                } catch {
+                                  fail(
+                                    "Бросок не удался. Проверьте соединение и оставшиеся кости.",
+                                  );
+                                }
+                              }}
+                            >
+                              Бросить к{classes[h.classId].die}
+                            </button>
                           </label>
                         ),
                       )}
