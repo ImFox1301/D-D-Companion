@@ -1,3 +1,5 @@
+import { LocationControls, Party, PlaceForm } from "./Places";
+import { parentOf, separator } from "./rooms";
 import { MasterNote } from "./Gates";
 import { local } from "./rooms";
 import { skills, skillIds, testLabel, threats, type Skill } from "./skills";
@@ -27,7 +29,7 @@ import {
   BookOpen,
   Eye,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Dices,
   Plus,
@@ -1332,12 +1334,23 @@ function SceneTitle({ event: e }: { event: Scene }) {
     </div>
   );
 }
-function Sequence({ events, send }: { events: Scene[]; send: Props["send"] }) {
+function Sequence({
+  events,
+  send,
+}: {
+  events: (Scene | { id: string; title: string; place: true })[];
+  send: Props["send"];
+}) {
+  const location = events.length && "place" in events[0];
   const [over, setOver] = useState("");
   const move = (from: string, to: string) => {
     setOver("");
     if (from !== to && events.some((e) => e.id === from))
-      void send("orderEvents", { from, to, previous: events.map((e) => e.id) });
+      void send(location ? "place" : "orderEvents", {
+        ...(location ? { op: "order", path: from } : { from }),
+        to,
+        previous: events.map((e) => e.id),
+      });
   };
   return (
     <div className="sequence">
@@ -1370,7 +1383,7 @@ function Sequence({ events, send }: { events: Scene[]; send: Props["send"] }) {
             <GripVertical />
             {i + 1}
           </span>
-          <SceneTitle event={e} />
+          {"place" in e ? <strong>{e.title}</strong> : <SceneTitle event={e} />}
           <button
             disabled={!i}
             aria-label={"Выше · " + e.title}
@@ -1387,6 +1400,31 @@ function Sequence({ events, send }: { events: Scene[]; send: Props["send"] }) {
           </button>
         </div>
       ))}
+    </div>
+  );
+}
+function LocationOrder({ parent, props }: { parent: string; props: Props }) {
+  const [open, set] = useState(false);
+  const siblings = (props.room.places ?? []).filter(
+    (p) => parentOf(p.path) === parent,
+  );
+  if (siblings.length < 2) return null;
+  return (
+    <div className="locationOrder">
+      <button aria-pressed={open} onClick={() => set(!open)}>
+        <ArrowUpDown />
+        {open ? "Готово" : parent ? "Порядок подлокаций" : "Порядок локаций"}
+      </button>
+      {open && (
+        <Sequence
+          send={props.send}
+          events={siblings.map((p) => ({
+            place: true,
+            id: p.path,
+            title: p.path.split(separator).at(-1)!,
+          }))}
+        />
+      )}
     </div>
   );
 }
@@ -1447,7 +1485,14 @@ function Place({
         "description" in e ? e.description : "",
       ].some((v) => locationKey(v).includes(query)),
   );
-  if (!matches.length) return null;
+  const info = master
+    ? room.places?.find((p) => locationKey(p.path) === group.key)
+    : undefined;
+  if (
+    !matches.length &&
+    (!master || partial || !locationKey(group.title).includes(query))
+  )
+    return null;
   const ordering =
     master && sorting && !partial && !query && matches.length > 1;
   const stamp = JSON.stringify([query, ...live.map((e) => e.id)]);
@@ -1456,6 +1501,14 @@ function Place({
     <section
       className={"place" + (live.length ? " occupied" : "")}
       data-place={group.key}
+      style={
+        info
+          ? {
+              marginInlineStart:
+                Math.min(4, info.path.split(separator).length - 1) * 12,
+            }
+          : undefined
+      }
     >
       <div className="placeHead">
         <button
@@ -1491,11 +1544,22 @@ function Place({
                 create();
               }}
             >
-              <Plus />
+              <ScrollText />
+              Событие
             </button>
           </div>
         )}
       </div>
+      {info && (
+        <LocationControls
+          p={info}
+          props={props}
+          collapsed={collapsed}
+          expand={() => setFold(null)}
+        />
+      )}
+      {master && <Party room={room} path={info?.path ?? ""} />}
+      {info && !collapsed && <LocationOrder parent={info.path} props={props} />}
       {collapsed && live.length > 0 && (
         <small>Активных событий · {live.length}</small>
       )}
@@ -1619,24 +1683,38 @@ export function Checks(props: Props) {
     .sort(
       (a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size),
     );
-  const groups = placesOf(pending);
+  const touched = useRef(false);
+  const [creating, addPlace] = useState(false);
+  const listed = placesOf(pending);
+  const groups = master
+    ? (room.places ?? []).map((p) => ({
+        key: locationKey(p.path),
+        title: p.path,
+        events: listed.find((g) => g.key === locationKey(p.path))?.events ?? [],
+      }))
+    : listed;
+  if (master) {
+    for (const g of listed)
+      if (!groups.some((x) => x.key === g.key)) groups.push(g);
+    if (!groups.some((g) => !g.key) && room.members.some((m) => !m.place))
+      groups.push({ key: "", title: "Вне локации", events: [] });
+  }
   const [area, select] = useState<string | null>(null);
   const [query, search] = useState("");
-  const [editing, set] = useState(master && !pending.length ? "new" : "");
+  const [editing, set] = useState(
+    master && !pending.length && !room.places?.length ? "new" : "",
+  );
   const [place, seed] = useState("");
   const scope = groups.find((g) => g.key === area);
   const active = pending.filter(isOpen);
   const filter = locationKey(query);
+  const scoped = (key: string) =>
+    !scope ||
+    key === scope.key ||
+    (!!scope.key && key.startsWith(scope.key + separator));
   const visible = groups
-    .map((g) =>
-      !scope || scope.key === g.key
-        ? g
-        : { ...g, events: g.events.filter(isOpen) },
-    )
-    .filter((g) => g.events.length)
-    .sort(
-      (a, b) => Number(b.events.some(isOpen)) - Number(a.events.some(isOpen)),
-    );
+    .map((g) => (scoped(g.key) ? g : { ...g, events: g.events.filter(isOpen) }))
+    .filter((g) => g.events.length || (master && scoped(g.key)));
   function edit(id: string, location = "") {
     if (
       editing &&
@@ -1648,9 +1726,11 @@ export function Checks(props: Props) {
       editing === "new" &&
       id === "new" &&
       place !== location &&
+      touched.current &&
       !window.confirm("Начать новое событие без сохранения текущего?")
     )
       return;
+    touched.current = false;
     seed(location);
     set(id);
     requestAnimationFrame(() =>
@@ -1660,6 +1740,7 @@ export function Checks(props: Props) {
     );
   }
   function close() {
+    touched.current = false;
     set("");
     search("");
     select(null);
@@ -1670,7 +1751,7 @@ export function Checks(props: Props) {
       className={
         "checks atlas " +
         (master ? "gm" : "spectator") +
-        (pending.length ? "" : " empty")
+        (pending.length || groups.length ? "" : " empty")
       }
     >
       <datalist id="locations">
@@ -1694,6 +1775,10 @@ export function Checks(props: Props) {
               Новое событие
             </button>
           )}
+          <button className="addRoot" onClick={() => addPlace(!creating)}>
+            <Plus />
+            Новая локация
+          </button>
           {groups.length > 0 && (
             <>
               <input
@@ -1740,8 +1825,29 @@ export function Checks(props: Props) {
         </aside>
       )}
       <div className="eventBoard">
+        {master && creating && (
+          <div className="mapPanel">
+            <PlaceForm
+              {...props}
+              edit={{ parent: "" }}
+              close={() => {
+                addPlace(false);
+                select(null);
+                search("");
+              }}
+            />
+          </div>
+        )}
+        {master && <LocationOrder parent="" props={props} />}
+
         {master && editing && (
-          <div className="eventEditor" key={editing + ":" + place}>
+          <div
+            className="eventEditor"
+            onChangeCapture={() => {
+              touched.current = true;
+            }}
+            key={editing + ":" + place}
+          >
             {battle ? (
               <Builder room={room} send={props.send} b={battle} close={close} />
             ) : (
@@ -1754,7 +1860,7 @@ export function Checks(props: Props) {
             )}
           </div>
         )}
-        {!pending.length && !editing && (
+        {!groups.length && !editing && (
           <section>
             <h2>
               <BookOpen />
@@ -1780,7 +1886,7 @@ export function Checks(props: Props) {
               group={group}
               props={props}
               book={book}
-              partial={!!scope && scope.key !== group.key}
+              partial={!scoped(group.key)}
               query={filter}
               edit={edit}
               create={() => edit("new", group.key ? group.title : "")}

@@ -267,8 +267,7 @@ test("Вложенные локации, переходы и личные зам
       .click();
     await expect(field(master, "asset")).toBeVisible();
     await button(master, "События").click();
-    const panel = master.locator(".mapPanel");
-    await panel.locator("summary").click();
+    const panel = master.locator(".eventBoard .mapPanel");
     await button(master, "Новая локация").click();
     await panel.getByLabel("Название локации").fill("Дом");
     await panel.getByLabel("Комментарий мастера").fill("Тайный план");
@@ -277,13 +276,18 @@ test("Вложенные локации, переходы и личные зам
     await panel.getByLabel("Название локации").fill("Подвал");
     await panel.getByLabel("Описание для игроков").fill("Здесь темно");
     await button(master, "Сохранить локацию").click();
-    await panel.getByRole("button", { name: "Активировать" }).click();
+    await button(master, "Активировать").click();
     await button(player, "Дом").click();
     await expect(player.locator(".mapPanel")).not.toContainText("Тайный план");
     await button(player, "Подвал").click();
     await expect(player.locator(".mapPanel")).toContainText("Здесь темно");
+    const cellar = master.locator('[data-place="дом › подвал"]');
+    await expect(cellar.locator(".placeParty")).toContainText("Эрик");
+    await button(master, "Добавить событие · Дом › Подвал").click();
+    await expect(master.getByPlaceholder("Вне локации")).toHaveValue(
+      "Дом › Подвал",
+    );
     await field(master, "title").fill("Ищем тайник");
-    await master.getByPlaceholder("Вне локации").fill("Дом › Подвал");
     await master
       .locator(".eventEditor")
       .getByLabel("Комментарий мастера")
@@ -303,6 +307,20 @@ test("Вложенные локации, переходы и личные зам
       .click();
     await expect(player.getByText(/Ищем тайник/).first()).toBeVisible();
     await expect(player.locator("body")).not.toContainText("Ключ в стене");
+    await button(master, "Изменить локацию · Дом › Подвал").click();
+    await panel.getByLabel("Название локации").fill("Погреб");
+    await button(master, "Сохранить локацию").click();
+    await expect(player.locator(".mapPanel")).toContainText("Дом › Погреб");
+    await expect(player.getByText(/Ищем тайник/).first()).toBeVisible();
+    await button(master, "Добавить подлокацию · Дом").click();
+    await panel.getByLabel("Название локации").fill("Кухня");
+    await button(master, "Сохранить локацию").click();
+    await button(master, "Порядок подлокаций").click();
+    await button(master, "Выше · Кухня").click();
+    await expect(master.locator(".sequenceRow").first()).toContainText("Кухня");
+    master.once("dialog", (d) => d.accept());
+    await button(master, "Удалить локацию · Дом › Кухня").click();
+    await expect(master.locator('[data-place="дом › кухня"]')).toHaveCount(0);
     await button(player, "Дом").click();
     await expect(player.getByText(/Ищем тайник/)).toHaveCount(0);
     await button(master, "Активна · отключить").click();

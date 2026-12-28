@@ -42,16 +42,55 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.mapNode {
-  border-left: 2px solid #8362b7;
-  padding-left: clamp(5px, 1.3vw, 16px);
-  margin-top: 14px;
+.mapTools,
+.placeHead {
+  flex-wrap: wrap;
 }
-.mapNode strong {
-  margin-right: auto;
+.account .rooms .place .mapTools {
+  margin-bottom: 10px;
+  gap: 6px;
 }
-.mapNode button[aria-pressed="true"] {
+.account .rooms .mapTools button[aria-pressed="true"] {
   color: #87ebc3;
+  background: #16383c;
+}
+.account .rooms .mapTools button:last-child {
+  color: #ffa5af;
+}
+.locationBody p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.placeName span,
+.sequenceRow strong,
+.placeParty > div {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.placeParty:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+.account .atlasNav .addRoot,
+.account .locationOrder > button {
+  margin: 0 0 10px;
+  background: #ffffff09;
+  color: #ddd1f6;
+  border: 1px solid #ffffff25;
+  border-radius: 10px;
+  padding: 9px 13px;
+  font-size: 14px;
+}
+.locationOrder .sequence {
+  margin-bottom: 12px;
+}
+.placeHead .placeName {
+  flex: 1 1 175px;
+}
+.placeHead .placeTools {
+  flex-wrap: wrap;
 }
 .placeParty > div {
   display: flex;
@@ -87,4 +126,10 @@
   background: transparent;
   color: #ceb7ff;
   padding: 5px 8px;
+}
+.account .rooms .placeGroups > .place {
+  width: auto;
+  min-width: 0;
+  align-self: stretch;
+  justify-self: stretch;
 }

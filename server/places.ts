@@ -22,6 +22,51 @@ function field(value: unknown, max = 4000) {
   );
   return value.trim();
 }
+// Apply the same path mapping to live state, history and undo snapshots in the room transaction.
+async function remap(q: Query, id: string, changes: Map<string, string>) {
+  // Match exact paths even on PostgreSQL installations with a C locale.
+  const args = [id, JSON.stringify(Object.fromEntries(changes))];
+  const normalized = [
+    id,
+    JSON.stringify(
+      Object.fromEntries(
+        [...changes].map(([from, to]) => [locationKey(from), locationKey(to)]),
+      ),
+    ),
+  ];
+  const lookup = "jsonb_each_text($2::jsonb) AS paths(src,dest)";
+  await q(
+    `UPDATE vitality SET place=dest FROM ${lookup} WHERE room=$1 AND place=src`,
+    args,
+  );
+  await q(
+    `UPDATE room_events SET place=dest FROM ${lookup} WHERE room=$1 AND place=src`,
+    normalized,
+  );
+  // Older free-form location names can differ in whitespace and case.
+  const aliases = await q(
+    "SELECT DISTINCT data->>'location' path FROM challenges WHERE room=$1 UNION SELECT data->>'location' FROM battles WHERE room=$1 UNION SELECT previous->>'location' FROM battle_steps WHERE battle IN (SELECT id FROM battles WHERE room=$1)",
+    [id],
+  );
+  const byKey = new Map(
+    [...changes].map(([from, to]) => [locationKey(from), to]),
+  );
+  for (const { path } of aliases) {
+    const dest = byKey.get(locationKey(path));
+    if (dest !== undefined) changes.set(path, dest);
+  }
+  const eventArgs = [id, JSON.stringify(Object.fromEntries(changes))];
+  for (const table of ["challenges", "battles"]) {
+    await q(
+      `UPDATE ${table} SET data=jsonb_set(data,'{location}',to_jsonb(dest)) FROM ${lookup} WHERE room=$1 AND data->>'location'=src`,
+      eventArgs,
+    );
+  }
+  await q(
+    `UPDATE battle_steps SET previous=jsonb_set(previous,'{location}',to_jsonb(dest)) FROM ${lookup} WHERE battle IN (SELECT id FROM battles WHERE room=$1) AND previous->>'location'=src`,
+    eventArgs,
+  );
+}
 export async function locations(
   q: Query,
   r: any,
@@ -179,6 +224,59 @@ export async function locations(
       ensure(rows.length, "Участник не найден");
     } else {
       ensure(master, "Только для мастера", 403);
+      if (cmd.op === "order") {
+        ensure(target && typeof cmd.to === "string");
+        const siblings = places.filter(
+          (p) => parentOf(p.path) === parentOf(target.path),
+        );
+        ensure(
+          JSON.stringify(siblings.map((p) => p.path)) ===
+            JSON.stringify(cmd.previous),
+          "Порядок уже изменился",
+          409,
+        );
+        const dest = siblings.findIndex((p) => p.path === cmd.to);
+        ensure(dest >= 0, "Перемещать можно только в пределах одного уровня");
+        const slots = siblings.map((p) => places.indexOf(p));
+        siblings.splice(siblings.indexOf(target), 1);
+        siblings.splice(dest, 0, target);
+        slots.forEach((slot, i) => (places[slot] = siblings[i]));
+        dirty = true;
+      } else if (
+        cmd.op === "delete" ||
+        (cmd.op === "save" && cmd.name !== undefined && !cmd.create)
+      ) {
+        ensure(target && target.path === path, "Локация уже изменилась", 409);
+        const drop = cmd.op === "delete",
+          parent = parentOf(path);
+        const name = drop ? "" : field(cmd.name, 80);
+        ensure(drop || (name && !name.includes("›")), "Проверьте название");
+        const next = drop ? parent : (parent ? parent + separator : "") + name;
+        if (next !== path) {
+          const changes = new Map<string, string>();
+          for (const p of places) {
+            if (p.path !== path && !p.path.startsWith(path + separator))
+              continue;
+            const dest =
+              p === target
+                ? next
+                : (next ? next + separator : "") +
+                  p.path.slice(path.length + separator.length);
+            ensure(dest.length <= 512, "Слишком длинный путь");
+            changes.set(p.path, dest);
+            p.path = dest;
+          }
+          if (drop) places.splice(places.indexOf(target), 1);
+          ensure(
+            new Set(places.map((p) => locationKey(p.path))).size ===
+              places.length,
+            "На этом уровне уже есть локация с таким названием. Сначала переименуйте её.",
+            409,
+          );
+          await remap(q, id, changes);
+          dirty = true;
+        }
+      }
       if (cmd.op === "save") {
         ensure(path && (!cmd.create || !target), "Укажите уникальное название");
         ensure(
@@ -189,19 +287,32 @@ export async function locations(
         place.description = field(cmd.description ?? "");
         place.note = field(cmd.note ?? "");
         const condition =
-          parentOf(path) && cmd.after
+          (parentOf(path) || place.after) && cmd.after
             ? gate!.clean({ after: cmd.after, outcome: cmd.outcome }, "")
             : {};
         place.after = condition.after;
         place.outcome = condition.outcome;
         dirty = true;
-      } else {
+      } else if (!["delete", "order"].includes(cmd.op)) {
         ensure(
           cmd.op === "toggle" && target && typeof cmd.active === "boolean",
         );
         await toggle(target, cmd.active);
       }
     }
+  }
+  if (dirty) {
+    const ordered: PlaceInfo[] = [];
+    function walk(parent: string) {
+      for (const p of places)
+        if (parentOf(p.path) === parent) {
+          ordered.push(p);
+          walk(p.path);
+        }
+    }
+    walk("");
+    ensure(ordered.length === places.length, "Проверьте родительскую локацию");
+    places.splice(0, places.length, ...ordered);
   }
   if (dirty)
     await q("UPDATE rooms SET places=$2 WHERE id=$1", [

@@ -970,6 +970,44 @@ it("проверяет цепочки событий, ход боя, откат 
     await act(inspect, "finish");
     await walk(secret);
     await run(master, "place", { op: "save", path: "Двор" });
+    await run(a, "place", { op: "delete", path: basement }, 403);
+    const reorder = {
+      op: "order",
+      path: "Двор",
+      to: house,
+      previous: [house, "Двор"],
+    };
+    const ordered = await run(master, "place", reorder);
+    expect(ordered.places.map((p: any) => p.path)).toEqual([
+      "Двор",
+      house,
+      basement,
+      secret,
+    ]);
+    await run(master, "place", reorder, 409);
+    await run(master, "place", { op: "save", path: house, name: "двор" }, 409);
+    const renamed = await run(master, "place", {
+      op: "save",
+      path: house,
+      name: "Башня",
+    });
+    expect(renamed.members.find((m: any) => m.userId === a.uid).place).toBe(
+      "Башня › Подвал › Тайник",
+    );
+    expect(renamed.challenges.find((c: any) => c.id === inspect).location).toBe(
+      "Башня › Подвал",
+    );
+    const lifted = await run(master, "place", {
+      op: "delete",
+      path: "Башня › Подвал",
+    });
+    expect(lifted.members.find((m: any) => m.userId === a.uid).place).toBe(
+      "Башня › Тайник",
+    );
+    expect(lifted.challenges.find((c: any) => c.id === inspect).location).toBe(
+      "Башня",
+    );
+    await run(master, "place", { op: "save", path: "Башня", name: house });
     await toggle("Двор", true);
     expect(
       (await toggle(house, false)).members.find((m: any) => m.userId === a.uid)
@@ -979,6 +1017,19 @@ it("проверяет цепочки событий, ход боя, откат 
       (await toggle("Двор", false)).members.every((m: any) => !m.place),
     ).toBe(true);
     await act(inspect, "cancel");
+    const draftFight = randomUUID();
+    await run(master, "battle", {
+      op: "save",
+      id: draftFight,
+      title: "На дворе",
+      location: "Двор",
+      monsters: ["wolf"],
+    });
+    const deleted = await run(master, "place", { op: "delete", path: "Двор" });
+    expect(deleted.battles.find((b: any) => b.id === draftFight).location).toBe(
+      "",
+    );
+    await run(master, "battle", { op: "cancel", id: draftFight, revision: 0 });
     const mixed = randomUUID();
     const tier = (item: string, threshold: number) => ({
       item,
@@ -1232,8 +1283,12 @@ it("проверяет цепочки событий, ход боя, откат 
     await step("end");
     await step("end");
     await step("undo", {}, a, 403);
+    await run(master, "place", { op: "save", path: "Поле", name: "Поляна" });
     await step("undo");
+    expect(battle.location).toBe("Поляна");
     await step("undo");
+    expect(battle.location).toBe("Поляна");
+    await run(master, "place", { op: "save", path: "Поляна", name: "Поле" });
     expect(battle.fighters[battle.index].id).toBe(firstActor);
     expect(battle.round).toBe(1);
     expect(battle.undoLabel).toBeUndefined();
