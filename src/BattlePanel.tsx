@@ -1,3 +1,5 @@
+import { charges as slotsLeft, limits, roman } from "./progression";
+import { splitDarts, immuneToSleep } from "./areaSpells";
 import { Circles } from "./Spellbook";
 import { MasterNote } from "./Gates";
 import { local } from "./rooms";
@@ -669,7 +671,16 @@ function Turn({ room, b, uid, send, book }: Playing) {
   const [circle, filterCircle] = useState<number>();
   const [key, pick] = useState(req?.spell ?? spells[0]?.id);
   const spell = spells.find((s) => s.id === key);
-  const casting = spell && owner ? spellStats(spell, owner.character) : null;
+  const [up, useSlot] = useState(0);
+  const slot =
+    req?.circle ?? (spell?.level ? Math.max(up, circle ?? 0, spell.level) : 0);
+  const casting =
+    spell && owner ? spellStats(spell, owner.character, slot) : null;
+  const nameOf = (id: string) => b.fighters.find((f) => f.id === id)?.name;
+  const distribution =
+    b.pending?.darts ?? (req?.spell === "missile" ? req.targets : undefined);
+  const area =
+    b.pending?.sleep ?? (req?.spell === "sleep" ? req.targets : undefined);
   const potions = room.catalog.filter(
     (i) => i.usable && owner?.bag.items[i.id],
   );
@@ -725,6 +736,56 @@ function Turn({ room, b, uid, send, book }: Playing) {
   );
   return (
     <>
+      {mine && !req && !b.pending && b.surge && !b.actions.length && (
+        <button onClick={() => run("surge")}>
+          Всплеск действий · ещё одно действие
+        </button>
+      )}
+      {mine && !req && !b.pending && b.cunning && (
+        <details>
+          <summary>Хитрое действие</summary>
+          <div className="row">
+            <button onClick={() => run("cunning", { power: "dash" })}>
+              Рывок
+            </button>
+            <button onClick={() => run("cunning", { power: "disengage" })}>
+              Отход
+            </button>
+            <button
+              onClick={() => {
+                if (
+                  confirm(
+                    "Мастер подтвердил успешную Скрытность от противников?",
+                  )
+                )
+                  run("cunning", { power: "hide", confirmed: true });
+              }}
+            >
+              Засада
+            </button>
+          </div>
+        </details>
+      )}
+      {distribution && (
+        <p>
+          {splitDarts(distribution)
+            .map((x) => nameOf(x.id) + " × " + x.count + " (" + x.count + "к4)")
+            .join(" · ")}
+        </p>
+      )}
+      {area && <p>Область сна · {area.map(nameOf).join(", ")}</p>}
+      {control &&
+        !!actor.hp &&
+        !req &&
+        !b.pending &&
+        b.actions.includes("*") &&
+        b.fighters
+          .filter((f) => f.sleep)
+          .map((f) => (
+            <button key={f.id} onClick={() => run("wake", { target: f.id })}>
+              Разбудить · {f.name} (действие)
+            </button>
+          ))}
       {master && (
         <>
           <h3>Ход · {actor.name}</h3>
@@ -841,17 +902,24 @@ function Turn({ room, b, uid, send, book }: Playing) {
       ) : b.pending ? (
         <>
           <p>
-            {b.pending.heal
-              ? "Лечение"
-              : b.pending.critical
-                ? "Критическое попадание"
-                : "Попадание"}{" "}
-            · {target?.name} · {b.pending.formula}
+            {b.pending.sleep
+              ? "Запас ОЗ"
+              : b.pending.heal
+                ? "Лечение"
+                : b.pending.critical
+                  ? "Критическое попадание"
+                  : "Попадание"}{" "}
+            {!area && !distribution && " · " + target?.name} ·{" "}
+            {b.pending.formula}
           </p>
           {mine && (
             <button className="primary" onClick={() => run("resolve")}>
               <Dices />
-              {b.pending.heal ? "Рассчитать лечение" : "Рассчитать урон"}
+              {b.pending.sleep
+                ? "Бросить кости сна"
+                : b.pending.heal
+                  ? "Рассчитать лечение"
+                  : "Рассчитать урон"}
             </button>
           )}
           {master && (
@@ -866,13 +934,24 @@ function Turn({ room, b, uid, send, book }: Playing) {
                   <DiceFields
                     key={generated.key}
                     generated={generated.values}
+                    labels={
+                      b.pending.darts
+                        ? splitDarts(b.pending.darts).map(
+                            (t) => nameOf(t.id) ?? "",
+                          )
+                        : undefined
+                    }
                     formula={b.pending.formula}
                   />
                   {generate(b.pending.formula)}
                 </>
               )}
               <button className="primary">
-                {b.pending.heal ? "Вылечить" : "Нанести урон"}
+                {b.pending.sleep
+                  ? "Применить сон"
+                  : b.pending.heal
+                    ? "Вылечить"
+                    : "Нанести урон"}
               </button>
             </form>
           )}
@@ -909,6 +988,14 @@ function Turn({ room, b, uid, send, book }: Playing) {
                 onSubmit={(e) => {
                   e.preventDefault();
                   const data = new FormData(e.currentTarget);
+                  if (
+                    mine &&
+                    spell.id === "sleep" &&
+                    !data.has("spellTarget")
+                  ) {
+                    warn("Выберите хотя бы одно существо в области сна");
+                    return;
+                  }
                   if (master)
                     run("cast", {
                       rolls: data.getAll("magicHit").map(Number),
@@ -919,7 +1006,9 @@ function Turn({ room, b, uid, send, book }: Playing) {
                       digital: digital(e),
                       actionType: "cast",
                       spell: key,
+                      circle: slot,
                       target: data.get("spellTarget"),
+                      targets: data.getAll("spellTarget"),
                       mode,
                     });
                 }}
@@ -930,8 +1019,14 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     level={circle}
                     choose={(n) => {
                       filterCircle(n);
-                      if (n !== undefined)
-                        pick(spells.find((s) => s.level === n)!.id);
+                      useSlot(0);
+                      if (n !== undefined) {
+                        const first =
+                          spells.find((s) => s.level === n) ??
+                          spells.find((s) => s.level > 0 && s.level < n);
+                        if (first) pick(first.id);
+                        else filterCircle(undefined);
+                      }
                     }}
                   />
                 )}
@@ -941,48 +1036,128 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     <select
                       name="spell"
                       value={key}
-                      onChange={(e) => pick(e.target.value)}
+                      onChange={(e) => {
+                        pick(e.target.value);
+                        useSlot(0);
+                      }}
                     >
                       {spells
                         .filter(
-                          (s) => circle === undefined || circle === s.level,
+                          (s) =>
+                            circle === undefined ||
+                            circle === s.level ||
+                            (s.level > 0 && s.level < circle),
                         )
                         .map((s) => (
                           <option key={s.id} value={s.id}>
-                            {s.name} · {s.level ? "I круг" : "заговор"}
+                            {s.name} ·{" "}
+                            {s.level ? roman[s.level] + " круг" : "заговор"}
                           </option>
                         ))}
                     </select>
                   </label>
                 )}
+                {mine &&
+                  !!spell.level &&
+                  limits(owner.character).length > 1 && (
+                    <label>
+                      Ячейка для применения
+                      <select
+                        value={slot}
+                        onChange={(e) => {
+                          filterCircle(undefined);
+                          useSlot(+e.target.value);
+                        }}
+                      >
+                        {limits(owner.character)
+                          .map((_, i) => i + 1)
+                          .filter((n) => n >= spell.level)
+                          .map((n) => (
+                            <option
+                              key={n}
+                              value={n}
+                              disabled={!slotsLeft(owner.bag, n)}
+                            >
+                              {roman[n]} круг · {slotsLeft(owner.bag, n)}{" "}
+                              осталось
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
                 <p>
                   {spell.desc} {casting.formula}{" "}
                   {spell.kind === "attack"
                     ? " · к20" + signed(casting.bonus)
-                    : " · Сл " + casting.dc}
+                    : spell.kind === "save"
+                      ? " · Сл " + casting.dc
+                      : ""}
                 </p>
                 <SpellDetail s={spell} h={owner.character} />
-                {mine && (
-                  <label>
-                    Цель заклинания
-                    <select name="spellTarget" required>
-                      {b.fighters
-                        .filter(
-                          (t) =>
-                            !t.dead &&
-                            !t.ethereal &&
-                            (spell.id === "armor"
-                              ? !!t.user
-                              : spell.kind === "manual" ||
-                                !!t.user === (spell.kind === "heal")),
-                        )
-                        .map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
+                {mine && spell.id === "missile" ? (
+                  <div className="dartGrid">
+                    {Array.from({ length: slot + 2 }, (_, i) => (
+                      <label key={i}>
+                        Дротик {i + 1}
+                        <select name="spellTarget" required>
+                          {targets.map((f) => (
+                            <option value={f.id} key={f.id}>
+                              {f.name} · {f.hp} ОЗ
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                ) : mine && spell.id === "sleep" ? (
+                  <fieldset>
+                    <legend>Существа в области</legend>
+                    {issue && <p role="alert">{issue}</p>}
+                    {b.fighters
+                      .filter((f) => !f.dead && f.hp && !f.ethereal)
+                      .map((f) => {
+                        const immune = immuneToSleep(
+                          f,
+                          room.members.find((m) => m.character.id === f.id)
+                            ?.character.race,
+                        );
+                        return (
+                          <label className="pack-check" key={f.id}>
+                            <input
+                              type="checkbox"
+                              name="spellTarget"
+                              value={f.id}
+                              disabled={immune || !!f.sleep}
+                            />
+                            {f.name} · {f.hp} ОЗ{" "}
+                            {immune ? "· иммунитет" : f.sleep ? "· спит" : ""}
+                          </label>
+                        );
+                      })}
+                  </fieldset>
+                ) : (
+                  mine && (
+                    <label>
+                      Цель заклинания
+                      <select name="spellTarget" required>
+                        {b.fighters
+                          .filter(
+                            (t) =>
+                              !t.dead &&
+                              !t.ethereal &&
+                              (spell.id === "armor"
+                                ? !!t.user
+                                : spell.kind === "manual" ||
+                                  !!t.user === (spell.kind === "heal")),
+                          )
+                          .map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )
                 )}
                 {spell.kind === "attack" &&
                   (mine
@@ -1023,9 +1198,11 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     />
                   </label>
                 )}
-                {spell.kind === "manual" && spell.id !== "armor" && (
-                  <p>Эффект разыгрывается за столом.</p>
-                )}
+                {spell.kind === "manual" &&
+                  spell.id !== "sleep" &&
+                  spell.id !== "armor" && (
+                    <p>Эффект разыгрывается за столом.</p>
+                  )}
                 {master && spell.kind === "save" && generate("1к20")}
                 {master &&
                   spell.kind === "attack" &&
@@ -1034,7 +1211,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                   <button
                     className="primary"
                     value="digital"
-                    disabled={!!spell.level && !owner.bag.slots}
+                    disabled={!!spell.level && !slotsLeft(owner.bag, slot)}
                   >
                     <Dices />
                     Применить в браузере
@@ -1042,7 +1219,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                 )}
                 <button
                   className={mine ? "physical" : ""}
-                  disabled={!!spell.level && !owner.bag.slots}
+                  disabled={!!spell.level && !slotsLeft(owner.bag, slot)}
                 >
                   {master ? "Применить заклинание" : "Заклинание за столом"}
                 </button>
@@ -1075,6 +1252,7 @@ function Turn({ room, b, uid, send, book }: Playing) {
                     run("request", {
                       digital: digital(e),
                       actionType: "attack",
+                      sneak: data.has("sneak"),
                       target: data.get("target"),
                       attack: Number(data.get("attack")),
                       mode,
@@ -1083,6 +1261,20 @@ function Turn({ room, b, uid, send, book }: Playing) {
               >
                 {!req && (
                   <>
+                    {mine &&
+                      owner?.character.classId === "rogue" &&
+                      attackMode === "normal" &&
+                      room.catalog.some(
+                        (i) =>
+                          i.id === actor.attacks[weapon]?.key &&
+                          ["best", "dex"].includes(i.stat ?? ""),
+                      ) && (
+                        <label className="pack-check">
+                          <input type="checkbox" name="sneak" />
+                          Скрытая атака · у цели в 5 фт. есть другой
+                          боеспособный враг
+                        </label>
+                      )}
                     <label>
                       Атака
                       <select

@@ -77,6 +77,7 @@ export function effectiveMode(
   weapon = true,
 ) {
   const advantage =
+    !!target?.sleep ||
     mode === "adv" ||
     actor.hiddenFrom?.includes(target?.id ?? "") ||
     (target?.prone && melee);
@@ -94,6 +95,7 @@ export function effectiveMode(
 }
 export function conditions(f: Fighter) {
   return [
+    f.sleep && "Сон · " + f.sleep + " ходов",
     f.ethereal && "Эфирный план",
     f.prone && "Лежит",
     f.hiddenFrom?.length && "Скрыт",

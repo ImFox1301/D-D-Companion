@@ -1,3 +1,14 @@
+import {
+  charges as remaining,
+  limits,
+  setCharges,
+} from "../src/progression.js";
+import {
+  immuneToSleep,
+  sleepTargets,
+  splitDarts,
+  missileFormula,
+} from "../src/areaSpells.js";
 import { local, locationKey } from "../src/rooms.js";
 import { testBonus } from "../src/skills.js";
 import { clearTurn, d20 as savingDie, usePower } from "./monsterActions.js";
@@ -44,7 +55,9 @@ type Undo = {
   hp: number;
   items: { item: string; event?: string; original?: boolean }[];
   slots: number;
+  higher?: Record<number, number>;
   antitoxin?: number;
+  surgeUsed?: number;
   wind?: boolean;
   mageArmor?: boolean;
 };
@@ -86,6 +99,7 @@ function addHeroes(
       items: [],
       slots: 0,
       antitoxin: m.bag.antitoxinUntil,
+      surgeUsed: m.bag.surgeUsed,
       wind: m.bag.windUsed,
       mageArmor: m.bag.mageArmor,
     };
@@ -457,6 +471,15 @@ export async function battleService(
     function begin() {
       clearTurn(b!);
       const f = units[b!.index];
+      const m = member(f.id),
+        h = m?.character;
+      b!.surge = !!(
+        f.hp &&
+        h?.classId === "fighter" &&
+        h.level >= 2 &&
+        (m!.bag.surgeUsed ?? 0) < (h.level >= 17 ? 2 : 1)
+      );
+      b!.cunning = !!(f.hp && h?.classId === "rogue" && h.level >= 2);
       f.reaction = true;
       b!.actions = ["*"];
       b!.bonus =
@@ -466,16 +489,20 @@ export async function battleService(
       delete b!.pending;
     }
     function next() {
-      for (let n = 0; n < units.length; n++) {
+      for (let n = 0; n < units.length * 11; n++) {
         b!.index = (b!.index + 1) % units.length;
         if (!b!.index) b!.round++;
         const f = units[b!.index];
+        if (f.sleep) {
+          if (--f.sleep === 0) delete f.sleep;
+          continue;
+        }
         if (!f.dead && !f.stable && (f.monster || member(f.id)?.active)) break;
       }
       begin();
     }
     function spent() {
-      if (!b!.actions.length && !b!.bonus) {
+      if (!b!.actions.length && !b!.bonus && !b!.surge && !b!.cunning) {
         if (
           actor.monster &&
           (actor.disengaged || actor.dash) &&
@@ -487,6 +514,7 @@ export async function battleService(
       }
     }
     function health(f: Fighter, delta: number, crit = false) {
+      if (delta < 0) delete f.sleep;
       const old = f.hp;
       f.hp = Math.min(f.max, Math.max(0, old + delta));
       if (f.user) b!.undo[f.id].hp += f.hp - old;
@@ -623,9 +651,16 @@ export async function battleService(
           [room, hero],
         );
         const bag: Bag = row.bag;
+        bag.surgeUsed = u.surgeUsed;
         bag.windUsed = u.wind;
         bag.mageArmor = u.mageArmor;
         bag.antitoxinUntil = u.antitoxin;
+        for (const [key, amount] of Object.entries(u.higher ?? {}))
+          setCharges(
+            bag,
+            +key,
+            Math.min(limits(row.data)[+key - 1], remaining(bag, +key) + amount),
+          );
         bag.slots = Math.max(
           0,
           Math.min(slotMax(row.data), bag.slots - u.slots),
@@ -700,6 +735,8 @@ export async function battleService(
       note = "Бой отменён · " + b.title;
     } else {
       check(b.phase === "active", "Бой не начат");
+      if (actor.sleep && !["finish", "adjust", "end", "move"].includes(op))
+        check(false, "Участник спит", 409);
       if (op === "request") {
         check(
           actor.user && controls(actor) && actor.hp && !b.pending && !b.request,
@@ -718,10 +755,16 @@ export async function battleService(
           const spell = spellbook(m.character, m.bag).spells.find(
             (s) => s.id === cmd!.spell,
           );
+          const circle = cmd.circle ?? spell?.level;
           check(
             spell &&
               b.actions.includes("*") &&
-              (!spell.level || m.bag.slots > 0),
+              Number.isInteger(circle) &&
+              (spell.level
+                ? circle >= spell.level &&
+                  circle <= limits(m.character).length &&
+                  remaining(m.bag, circle) > 0
+                : circle === 0),
             "Заклинание недоступно",
           );
           check(
@@ -733,6 +776,32 @@ export async function battleService(
                   !!target.user === (spell.kind === "heal")),
             "Выберите подходящую цель",
           );
+          cmd.circle = circle;
+          if (spell.id === "missile" || spell.id === "sleep") {
+            const darts = spell.id === "missile";
+            const ids =
+              cmd.targets ?? Array(darts ? circle + 2 : 1).fill(target.id);
+            check(
+              Array.isArray(ids) &&
+                ids.length > 0 &&
+                ids[0] === target.id &&
+                (darts
+                  ? ids.length === circle + 2
+                  : ids.length <= units.length &&
+                    new Set(ids).size === ids.length) &&
+                ids.every((id) =>
+                  units.some(
+                    (f) =>
+                      f.id === id &&
+                      !f.dead &&
+                      !f.ethereal &&
+                      (!darts || !!f.monster),
+                  ),
+                ),
+              "Проверьте число и доступность целей",
+            );
+            cmd.targets = ids;
+          } else delete cmd.targets;
           check(["normal", "adv", "dis"].includes(cmd.mode));
         }
         if (action === "attack")
@@ -755,6 +824,9 @@ export async function battleService(
         if (action === "bonus") check(b.bonus);
         b.request = {
           op: action,
+          sneak: action === "attack" && cmd.sneak === true,
+          circle: action === "cast" ? cmd.circle : undefined,
+          targets: action === "cast" ? cmd.targets : undefined,
           spell: action === "cast" ? cmd.spell : undefined,
           target: target?.id,
           item: action === "use" ? cmd.item : undefined,
@@ -779,6 +851,67 @@ export async function battleService(
       const digital = op === "resolve";
       if (op === "request") {
         // The player opted for a physical roll recorded by the master.
+      } else if (op === "surge" || op === "cunning") {
+        const m = member(actor.id);
+        check(
+          m && actor.hp && controls(actor) && !b.request && !b.pending,
+          "Не ваш ход",
+          403,
+        );
+        if (op === "surge") {
+          check(
+            b.surge && !b.actions.length,
+            "Сначала используйте основное действие",
+            409,
+          );
+          b.surge = false;
+          b.actions = ["*"];
+          m.bag.surgeUsed = (m.bag.surgeUsed ?? 0) + 1;
+          await q("UPDATE vitality SET bag=$1 WHERE room=$2 AND hero=$3", [
+            JSON.stringify(m.bag),
+            room,
+            actor.id,
+          ]);
+          note = actor.name + " · Всплеск действий";
+        } else {
+          check(
+            b.cunning && ["dash", "disengage", "hide"].includes(cmd.power),
+            "Бонусное действие недоступно",
+          );
+          b.cunning = false;
+          if (cmd.power === "hide") {
+            check(cmd.confirmed === true, "Подтвердите проверку Скрытности");
+            actor.hiddenFrom = units.filter((x) => x.monster).map((x) => x.id);
+          }
+          if (cmd.power === "dash") actor.dash = true;
+          if (cmd.power === "disengage") actor.disengaged = true;
+          note =
+            actor.name +
+            " · Хитрое действие · " +
+            (cmd.power === "hide"
+              ? "Засада"
+              : cmd.power === "dash"
+                ? "Рывок"
+                : "Отход");
+          spent();
+        }
+      } else if (op === "wake") {
+        check(
+          controls(actor) &&
+            actor.hp &&
+            !actor.ethereal &&
+            target?.sleep &&
+            !target.ethereal &&
+            b.actions.includes("*") &&
+            !b.pending &&
+            !b.request,
+          "Нельзя разбудить цель",
+          409,
+        );
+        delete target.sleep;
+        note = actor.name + " будит " + target.name;
+        b.actions = [];
+        spent();
       } else if (op === "mode") {
         owner();
         check(
@@ -883,6 +1016,7 @@ export async function battleService(
             !b.pending &&
             target?.user &&
             target.hp &&
+            !target.sleep &&
             target.reaction &&
             !actor.hiddenFrom?.includes(target.id) &&
             cmd.confirm === true,
@@ -1046,26 +1180,62 @@ export async function battleService(
             faces,
             total: Math.max(total, 0),
           };
-          const before = t.hp;
-          health(t, (p.heal ? 1 : -1) * Math.max(total, 0), p.critical);
-          if (
-            p.melee &&
-            before &&
-            !t.hp &&
-            ["gnoll", "giant-hyena"].includes(actor.monster ?? "")
-          )
-            b.rampage = true;
-          note =
-            actor.name +
-            " → " +
-            t.name +
-            " · " +
-            Math.max(total, 0) +
-            (p.heal ? " лечения · " : " урона · ") +
-            p.name +
-            (Array.isArray(cmd.rolls) && cmd.rolls.length
-              ? " · кости " + cmd.rolls.join(" + ")
-              : "");
+          if (p.sleep) {
+            const sleepers = sleepTargets(
+              units.filter(
+                (f) =>
+                  p.sleep!.includes(f.id) &&
+                  !immuneToSleep(f, member(f.id)?.character.race),
+              ),
+              total,
+            );
+            for (const f of sleepers) {
+              f.sleep = 10;
+              f.prone = true;
+              f.reaction = false;
+            }
+            note =
+              actor.name +
+              " · Сон · " +
+              total +
+              " ОЗ · " +
+              (sleepers.map((x) => x.name).join(", ") || "Никто не уснул");
+            b.fx.kind = "magic";
+            b.fx.spell = "sleep";
+            b.fx.title = note;
+            if (actor.sleep) b.bonus = false;
+          } else if (p.darts) {
+            const messages = splitDarts(p.darts).map(({ id, count }, i) => {
+              const f = units.find((x) => x.id === id);
+              check(f && !f.dead && !f.ethereal, "Цель больше недоступна", 409);
+              const damage = cmd!.rolls[i] + count;
+              health(f, -damage);
+              return f.name + " × " + count + " · " + damage + " урона";
+            });
+            note = actor.name + " · Волшебная стрела → " + messages.join(" / ");
+            b.fx.title = note;
+          } else {
+            const before = t.hp;
+            health(t, (p.heal ? 1 : -1) * Math.max(total, 0), p.critical);
+            if (
+              p.melee &&
+              before &&
+              !t.hp &&
+              ["gnoll", "giant-hyena"].includes(actor.monster ?? "")
+            )
+              b.rampage = true;
+            note =
+              actor.name +
+              " → " +
+              t.name +
+              " · " +
+              Math.max(total, 0) +
+              (p.heal ? " лечения · " : " урона · ") +
+              p.name +
+              (Array.isArray(cmd.rolls) && cmd.rolls.length
+                ? " · кости " + cmd.rolls.join(" + ")
+                : "");
+          }
           delete b.pending;
           spent();
         } else if (op === "cast") {
@@ -1086,10 +1256,18 @@ export async function battleService(
             (s) => s.id === cmd!.spell,
           );
           check(
-            spell && (!spell.level || m.bag.slots > 0),
+            spell &&
+              (!spell.level || remaining(m.bag, cmd.circle ?? spell.level) > 0),
             "Нет доступных ячеек",
           );
-          const { bonus, dc, formula } = spellStats(spell, m.character);
+          const circle = cmd.circle ?? spell.level;
+          const { bonus, dc, formula } = spellStats(spell, m.character, circle);
+          const darts: string[] | undefined =
+            spell.id === "missile"
+              ? (cmd.targets ?? Array(circle + 2).fill(target.id))
+              : undefined;
+          const sleep: string[] | undefined =
+            spell.id === "sleep" ? (cmd.targets ?? [target.id]) : undefined;
           let lands = true,
             crit = false;
           const d20 = (v: number) => Number.isInteger(v) && v >= 1 && v <= 20;
@@ -1127,7 +1305,7 @@ export async function battleService(
             check(d20(cmd.roll), "Введите к20 спасброска");
             const save =
               cmd.roll + (book.get(target.monster!)?.dexSave ?? target.dex);
-            lands = save < dc;
+            lands = !!target.sleep || save < dc;
             if (digital)
               b.rollFeedback = {
                 total: save,
@@ -1183,8 +1361,13 @@ export async function battleService(
             ]);
           }
           if (spell.level) {
-            m.bag.slots--;
-            b.undo[m.character.id].slots--;
+            setCharges(m.bag, circle, remaining(m.bag, circle) - 1);
+            const undo = b.undo[m.character.id];
+            if (circle === 1) undo.slots--;
+            else {
+              undo.higher ??= {};
+              undo.higher[circle] = (undo.higher[circle] ?? 0) + 1;
+            }
             await q("UPDATE vitality SET bag=$1 WHERE room=$2 AND hero=$3", [
               JSON.stringify(m.bag),
               room,
@@ -1196,7 +1379,13 @@ export async function battleService(
             b.pending = {
               name: spell.name,
               target: target.id,
-              formula: crit ? critical(formula) : formula,
+              darts,
+              sleep,
+              formula: darts
+                ? missileFormula(darts)
+                : crit
+                  ? critical(formula)
+                  : formula,
               critical: crit,
               heal: spell.kind === "heal",
             };
@@ -1237,14 +1426,35 @@ export async function battleService(
             "Проверьте к20",
           );
           if (!extra) {
-            if (b.actions.includes("*"))
+            const h = member(actor.id)?.character;
+            if (h?.classId === "fighter" && b.actions.includes("*"))
+              b.actions = [
+                a.key,
+                ...Array([5, 11, 20].filter((n) => h.level >= n).length).fill(
+                  "weapon",
+                ),
+              ];
+            else if (b.actions.includes("*"))
               b.actions = actor.sequence.includes(a.key)
                 ? [...actor.sequence]
                 : [a.key];
-            b.actions.splice(b.actions.indexOf(a.key), 1);
+            b.actions.splice(
+              b.actions.indexOf(
+                b.actions.includes("weapon") ? "weapon" : a.key,
+              ),
+              1,
+            );
           }
           delete actor.hiddenFrom;
           const r = hit(cmd.rolls, cmd.mode, a.bonus, target.ac);
+          const champion = member(actor.id)?.character;
+          if (
+            champion?.classId === "fighter" &&
+            champion.level >= 3 &&
+            r.result >= (champion.level >= 15 ? 18 : 19)
+          )
+            r.hit = r.critical = true;
+          if (target.sleep && melee && r.hit) r.critical = true;
           if (digital)
             b.rollFeedback = {
               total: r.result + a.bonus,
@@ -1307,6 +1517,25 @@ export async function battleService(
             }
           }
           let formula = a.formula;
+          if (
+            champion?.classId === "rogue" &&
+            cmd.mode !== "dis" &&
+            (cmd.mode === "adv" || cmd.sneak) &&
+            catalog.some(
+              (i) => i.id === a.key && ["best", "dex"].includes(i.stat ?? ""),
+            )
+          ) {
+            const d = dice(formula);
+            if (d) {
+              formula =
+                d.expression +
+                "+" +
+                Math.ceil(champion.level / 2) +
+                "к6" +
+                (d.bonus ? signed(d.bonus) : "");
+              if (r.hit) note += " · Скрытая атака";
+            }
+          }
           if (actor.divine && melee) {
             const d = dice(formula);
             formula = d

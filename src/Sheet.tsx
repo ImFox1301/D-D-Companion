@@ -1,3 +1,4 @@
+import { Features } from "./Progress";
 import { SkillSheet } from "./Training";
 import { Castle, Heart, Shield } from "lucide-react";
 import { type Choices, races, stats, mod, signed, sheet } from "./rules";
@@ -46,6 +47,7 @@ export function Summary({ hero }: { hero: ReturnType<typeof sheet> }) {
           </div>
         ))}
       </div>
+      {"id" in hero && <Features h={hero as import("./rules").Character} />}{" "}
       <SkillSheet hero={hero} />
       <h3>Основные атаки</h3>
       {hero.attacks.map((a) => (

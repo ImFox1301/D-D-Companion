@@ -1,3 +1,5 @@
+import { limits, charges, roman } from "./progression";
+import { Features, Progress } from "./Progress";
 import { SkillSheet } from "./Training";
 import { proficiency, penalties } from "./equipment";
 import { ItemPicker, ItemDialog } from "./ItemPicker";
@@ -27,7 +29,6 @@ import {
   rates,
   isCoin,
   kinds,
-  slotMax,
   type Item,
 } from "./equipment";
 import { Portrait } from "./Sheet";
@@ -282,39 +283,45 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
               </div>
             </div>
           </div>
-          {slotMax(h) > 0 && (
-            <div className="row">
-              <Sparkles />
-              Ячейки I · {bag.slots} / {slotMax(h)}
-              {nowMaster && (
-                <button
-                  disabled={bag.slots >= slotMax(h)}
-                  onClick={() =>
-                    act(
-                      "restoreSlot",
-                      { userId: owner.userId, characterId: h.id },
-                      "Ячейка восстановлена",
-                    )
-                  }
-                >
-                  Вернуть ячейку
-                </button>
-              )}
-              {mine && (
-                <button
-                  disabled={
-                    !active ||
-                    effects.blocked ||
-                    bag.slots === 0 ||
-                    room.battles.some((b) => b.phase === "active")
-                  }
-                  onClick={() => act("spendSlot", {}, "Ячейка израсходована")}
-                >
-                  Потратить ячейку
-                </button>
-              )}
-            </div>
-          )}
+          {limits(h).map((max, i) => {
+            const n = i + 1,
+              left = charges(bag, n);
+            return (
+              <div className="row" key={n}>
+                <Sparkles />
+                Ячейки {roman[n]} · {left} / {max}
+                {nowMaster && (
+                  <button
+                    disabled={left >= max}
+                    onClick={() =>
+                      act(
+                        "restoreSlot",
+                        { circle: n, userId: owner.userId, characterId: h.id },
+                        "Ячейка восстановлена",
+                      )
+                    }
+                  >
+                    Вернуть ячейку
+                  </button>
+                )}
+                {mine && (
+                  <button
+                    disabled={
+                      !active ||
+                      effects.blocked ||
+                      left === 0 ||
+                      room.battles.some((b) => b.phase === "active")
+                    }
+                    onClick={() =>
+                      act("spendSlot", { circle: n }, "Ячейка израсходована")
+                    }
+                  >
+                    Потратить ячейку
+                  </button>
+                )}
+              </div>
+            );
+          })}
           <p>
             Скорость {effects.speed} фт.{" "}
             {effects.blocked &&
@@ -325,6 +332,10 @@ function BackpackView({ room, uid, send, owner }: Props & { owner: Member }) {
           {bag.mageArmor && (
             <p>Доспехи мага · до отдыха · действуют без брони</p>
           )}
+          <Features h={h} />
+          {(mine || nowMaster) && (
+            <Progress key={h.level} m={owner} master={nowMaster} send={send} />
+          )}{" "}
           <SkillSheet hero={h} />
           <Spellbook
             castArmor={() =>

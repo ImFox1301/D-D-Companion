@@ -163,7 +163,8 @@ export function testBonus(h: Hero, t: Test) {
   const racial = skill === "perception" && h.race === "elf";
   const stone = !!t.stonework && skill === "history" && h.race === "dwarf";
   const trained = t.save
-    ? paths[h.classId].saves.includes(t.stat)
+    ? paths[h.classId].saves.includes(t.stat) ||
+      (h.classId === "rogue" && h.level >= 15 && t.stat === 4)
     : skill === "tools"
       ? h.classId === "rogue"
       : !!skill && (racial || stone || !!h.training?.skills.includes(skill));

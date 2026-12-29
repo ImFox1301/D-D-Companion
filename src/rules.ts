@@ -92,6 +92,9 @@ export const classes = {
   },
 };
 export type Choices = {
+  learned?: string[];
+  xp?: number;
+  skilled?: boolean;
   training?: import("./skills").Training;
   firstName: string;
   lastName: string;

@@ -6,10 +6,12 @@ export function DiceFields({
   modifier = 0,
   name = "dice",
   generated,
+  labels,
 }: {
   formula: string;
   modifier?: number;
   name?: string;
+  labels?: string[];
   generated?: number[];
 }) {
   const parsed = dice(formula);
@@ -21,7 +23,7 @@ export function DiceFields({
       <div className="rolls">
         {parsed.groups.map((g, i) => (
           <label key={i}>
-            Сумма {g.label}
+            {labels?.[i] && labels[i] + " · "}Сумма {g.label}
             <input
               name={name}
               inputMode="numeric"

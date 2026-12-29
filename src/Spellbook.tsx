@@ -1,6 +1,7 @@
+import { roman, limits, charges } from "./progression";
 import { useState } from "react";
 import { Sparkles, Hexagon } from "lucide-react";
-import { slotMax } from "./equipment";
+
 export function Circles({
   owner,
   level,
@@ -10,8 +11,6 @@ export function Circles({
   level?: number;
   choose: (n?: number) => void;
 }) {
-  const max = slotMax(owner.character),
-    slots = owner.bag.slots;
   return (
     <div className="circles">
       {spellbook(owner.character, owner.bag).spells.some((s) => !s.level) && (
@@ -24,19 +23,25 @@ export function Circles({
           Заговоры <small>∞</small>
         </button>
       )}
-      {max > 0 && (
-        <button
-          type="button"
-          aria-pressed={level === 1}
-          disabled={!slots}
-          onClick={() => choose(level === 1 ? undefined : 1)}
-        >
-          <Hexagon />I круг{" "}
-          <small>
-            {slots} / {max}
-          </small>
-        </button>
-      )}
+      {limits(owner.character).map((max, i) => {
+        const n = i + 1,
+          left = charges(owner.bag, n);
+        return (
+          <button
+            key={n}
+            type="button"
+            aria-pressed={level === n}
+            disabled={!left}
+            onClick={() => choose(level === n ? undefined : n)}
+          >
+            <Hexagon />
+            {roman[n]} круг
+            <small>
+              {left} / {max}
+            </small>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -166,29 +171,45 @@ export function SpellDetail({
   s: import("./magic").Spell;
   h: Member["character"];
 }) {
-  const [school, range, parts, text] = details[s.id];
+  const [school, range, parts, text] = details[s.id] ?? [
+    roman[s.level] + " круг",
+    "",
+    "",
+    "",
+  ];
   const stats = spellStats(s, h);
   return (
     <details key={s.id} className="spellDetail">
       <summary>Подробнее · {school}</summary>
-      <p>
-        1 действие · {range}
-        {!range.match(/час|раунд|минут/) ? " · мгновенно" : ""}
-      </p>
-      <p>
-        {parts
-          .replace("В", "Слова")
-          .replace("С, ", "жесты, ")
-          .replace(/ С$/, " жесты")
-          .replace("М", "материал или фокусировка")}
-      </p>
+      {details[s.id] && (
+        <>
+          <p>
+            {details[s.id] && "1 действие · "}
+            {range}
+            {details[s.id] && !range.match(/час|раунд|минут/)
+              ? " · мгновенно"
+              : ""}
+          </p>
+          <p>
+            {parts
+              .replace("В", "Слова")
+              .replace("С, ", "жесты, ")
+              .replace(/ С$/, " жесты")
+              .replace("М", "материал или фокусировка")}
+          </p>
+        </>
+      )}
       <p>
         {s.stat === 3 ? "Интеллект" : "Мудрость"} · атака {signed(stats.bonus)}{" "}
         · Сл спасброска {stats.dc} ·{" "}
-        {s.level ? "1 ячейка I круга" : "Без расхода ячеек"}
+        {s.level
+          ? "1 ячейка " + roman[s.level] + " круга"
+          : "Без расхода ячеек"}
       </p>
-      <p>{text}</p>
-      {s.kind === "manual" && <b>Эффект разыгрывается за столом.</b>}
+      {text && <p>{text}</p>}
+      {s.kind === "manual" && !["sleep", "armor"].includes(s.id) && (
+        <b>Эффект разыгрывается за столом.</b>
+      )}
     </details>
   );
 }
@@ -206,11 +227,20 @@ export function Spellbook({
   save: (args: Record<string, unknown>) => void;
 }) {
   const { character: h, bag } = owner;
-  const { spells, elf, racial, prepared, options, count } = spellbook(h, bag);
+  const { spells, elf, racial, prepared, options, count, fixed } = spellbook(
+    h,
+    bag,
+  );
   const [level, choose] = useState<number>();
   if (!spells.length) return null;
   return (
     <>
+      {h.classId === "wizard" && (
+        <p>
+          Книга · {options.length} заклинаний · подготовлено {prepared.length}{" "}
+          из {count}
+        </p>
+      )}
       <Circles owner={owner} level={level} choose={choose} />
       <details className="gates" key={String(level)} open={level !== undefined}>
         <summary>Магия · {spells.length}</summary>
@@ -222,7 +252,7 @@ export function Spellbook({
               <div key={s.id}>
                 <b>{s.name}</b> ·{" "}
                 {s.level
-                  ? "I круг"
+                  ? roman[s.level] + " круг"
                   : s === racial
                     ? "Заговор эльфа"
                     : "Заговор"}{" "}
@@ -247,6 +277,12 @@ export function Spellbook({
               </div>
             );
           })}
+        {level !== undefined && !spells.some((s) => s.level === level) && (
+          <p>
+            В этом круге нет подготовленных заклинаний. Выберите их ниже или
+            используйте ячейку для младшего круга.
+          </p>
+        )}
         {mine && !busy && (
           <form
             key={prepared.join() + racial?.id}
@@ -276,6 +312,11 @@ export function Spellbook({
                 <p>
                   Подготовьте до {count} заклинаний после длительного отдыха
                 </p>
+                {fixed.length > 0 && (
+                  <p>
+                    Всегда подготовлены · {fixed.map((s) => s.name).join(", ")}
+                  </p>
+                )}
                 {options.map((s) => (
                   <label key={s.id} className="pack-check">
                     <input
@@ -284,7 +325,7 @@ export function Spellbook({
                       value={s.id}
                       defaultChecked={prepared.includes(s.id)}
                     />
-                    {s.name}
+                    {roman[s.level]} · {s.name}
                   </label>
                 ))}
               </>

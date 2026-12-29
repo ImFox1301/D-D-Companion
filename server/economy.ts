@@ -1,3 +1,4 @@
+import { limits, charges, setCharges } from "../src/progression.js";
 import { originals } from "./inheritance.js";
 import { customMonster, validIcon } from "./custom.js";
 import { spellbook } from "../src/magic.js";
@@ -397,12 +398,15 @@ export async function economyService(
       } else if (op === "restoreSlot") {
         ensure(master, "Только мастер", 403);
         const m = find(userId);
+        const n = cmd.circle ?? 1;
         ensure(
           m.character.id === cmd.characterId &&
-            m.bag.slots < slotMax(m.character),
+            Number.isInteger(n) &&
+            n > 0 &&
+            charges(m.bag, n) < limits(m.character)[n - 1],
           "Все ячейки восстановлены",
         );
-        m.bag.slots++;
+        setCharges(m.bag, n, charges(m.bag, n) + 1);
         message = name(m) + " · мастер вернул ячейку";
       } else if (op === "waiver") {
         ensure(master, "Только для мастера", 403);
@@ -545,7 +549,14 @@ export async function economyService(
             !penalties(actor.character, bag, catalog).blocked,
             "Нет владения бронёй или щитом",
           );
-          ensure(bag.slots > 0, "Нет доступных ячеек");
+          const n = cmd.circle ?? 1;
+          ensure(
+            Number.isInteger(n) &&
+              n > 0 &&
+              n <= limits(actor.character).length &&
+              charges(bag, n) > 0,
+            "Нет доступных ячеек",
+          );
           if (cmd.spell === "armor") {
             ensure(
               spellbook(actor.character, bag).spells.some(
@@ -564,8 +575,8 @@ export async function economyService(
             );
             bag.mageArmor = true;
           }
-          bag.slots--;
-          message = name(actor) + " · израсходована ячейка 1-го уровня";
+          setCharges(bag, n, charges(bag, n) - 1);
+          message = name(actor) + " · израсходована ячейка " + n + "-го уровня";
         } else {
           const entry = byId(item);
           ensure(entry && count(actor, item) > 0, "Предмет отсутствует");

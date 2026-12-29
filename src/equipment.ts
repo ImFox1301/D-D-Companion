@@ -1,3 +1,5 @@
+import { limits, growSlots } from "./progression";
+import { mastery } from "./skills";
 import { dice } from "./dice";
 import { mod, signed, type Character } from "./rules";
 export const coins = {
@@ -53,11 +55,13 @@ export type Bag = {
   elfSpell?: string;
   spentDice?: number;
   recovered?: boolean;
+  surgeUsed?: number;
   windUsed?: boolean;
   finds?: Record<string, { event: string; qty: number }[]>;
   items: Record<string, number>;
   equipped: string[];
   mageArmor?: boolean;
+  higher?: Record<number, number>;
   slots: number;
   antitoxinUntil?: number;
 };
@@ -72,8 +76,7 @@ export type Trade = {
   fromHero: string;
   toHero: string;
 };
-export const slotMax = (h: Character) =>
-  ["wizard", "cleric"].includes(h.classId) ? 2 : 0;
+export const slotMax = (h: Character) => limits(h)[0] ?? 0;
 export const isCoin = (id: string): id is Coin => Object.hasOwn(coins, id);
 function armor(
   id: string,
@@ -266,6 +269,7 @@ export const base: Item[] = [
 ];
 export function starter(h: Character): Bag {
   const bag: Bag = { items: {}, equipped: [], slots: slotMax(h) };
+  growSlots(bag, h);
   const stacks: Record<string, [string, number]> = {
     "20 стрел": ["arrow", 20],
     "20 болтов": ["bolt", 20],
@@ -350,7 +354,7 @@ export function proficiency(h: Character, b: Bag, i: Item) {
         : "Лёгкая броня";
   const armor =
     h.classId === "fighter" ||
-    (h.classId === "cleric" && (i.shield || i.dex !== "none")) ||
+    h.classId === "cleric" ||
     (h.classId === "rogue" && !i.shield && i.dex === "full") ||
     i.training === "free";
   const known = !!(exempt || (i.kind === "weapon" ? trained : armor));
@@ -445,7 +449,7 @@ export function heroAttacks(h: Character, b: Bag, catalog: Item[]) {
       return {
         key: i.id,
         name: i.name,
-        bonus: m + (trained ? 2 : 0),
+        bonus: m + (trained ? mastery(h.level) : 0),
         formula: parsed.expression + (extra ? signed(extra) : ""),
       };
     });
@@ -453,7 +457,7 @@ export function heroAttacks(h: Character, b: Bag, catalog: Item[]) {
     attacks.push({
       key: "unarmed",
       name: "Без оружия",
-      bonus: str + 2,
+      bonus: str + mastery(h.level),
       formula: String(Math.max(0, 1 + str)),
     });
   return attacks;

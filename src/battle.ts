@@ -27,6 +27,7 @@ export type Monster = {
   bonus: boolean;
 };
 export type Fighter = {
+  sleep?: number;
   arrived?: boolean;
   gear?: ReturnType<typeof import("./equipment").penalties>;
   prone?: boolean;
@@ -64,6 +65,8 @@ export type Battle = import("./checks").Gate & {
   phase: "draft" | "active" | "done" | "cancelled";
   revision: number;
   undoLabel?: string;
+  surge?: boolean;
+  cunning?: boolean;
   turnMode?: string;
   moved?: number;
   knocked?: string;
@@ -94,6 +97,9 @@ export type Battle = import("./checks").Gate & {
   round: number;
   index: number;
   request?: {
+    sneak?: boolean;
+    circle?: number;
+    targets?: string[];
     op: string;
     spell?: string;
     target?: string;
@@ -104,6 +110,8 @@ export type Battle = import("./checks").Gate & {
   actions: string[];
   bonus: boolean;
   pending?: {
+    sleep?: string[];
+    darts?: string[];
     melee?: boolean;
     target: string;
     formula: string;
@@ -134,7 +142,11 @@ export function hit(rolls: number[], mode: string, bonus: number, ac: number) {
   };
 }
 export function canAttack(b: Battle, a: Attack) {
-  return b.actions.includes("*") || b.actions.includes(a.key);
+  return (
+    b.actions.includes("weapon") ||
+    b.actions.includes("*") ||
+    b.actions.includes(a.key)
+  );
 }
 export function state(f: Fighter) {
   return f.dead

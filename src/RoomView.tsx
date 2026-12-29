@@ -1,3 +1,5 @@
+import { xp } from "./progression";
+import { Progress } from "./Progress";
 import { locationKey } from "./rooms";
 import { Places } from "./Places";
 import { LegacyTraining } from "./Training";
@@ -888,6 +890,17 @@ export function Rooms({
                     голосованию
                   </button>
                 )}
+                {mine &&
+                  page !== "inventory" &&
+                  mine.character.level < 20 &&
+                  (mine.character.xp ?? 0) >= xp[mine.character.level] && (
+                    <button
+                      className="activeChallenge"
+                      onClick={() => changeTab("inventory")}
+                    >
+                      Повысить уровень · {fullName(mine.character)}
+                    </button>
+                  )}
                 <LootToast room={room} uid={user.id} />
                 {page !== "checks" &&
                   room.battles
@@ -1005,6 +1018,14 @@ export function Rooms({
                           />
                           <h2>{fullName(member.character)}</h2>
                           <p>{describe(member.character)}</p>
+                          {(master || member.userId === user.id) && (
+                            <Progress
+                              key={member.character.id + member.character.level}
+                              m={member}
+                              master={master}
+                              send={send}
+                            />
+                          )}
                           {master && (
                             <>
                               <div className="row">

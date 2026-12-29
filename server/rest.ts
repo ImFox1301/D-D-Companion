@@ -1,3 +1,4 @@
+import { growSlots, limits, charges, setCharges } from "../src/progression.js";
 import type { Query } from "./accounts.js";
 import type { Member } from "../src/rooms.js";
 import { classes, mod } from "../src/rules.js";
@@ -38,7 +39,7 @@ export async function rest(
         0,
         (bag.spentDice ?? 0) - Math.max(1, Math.floor(h.level / 2)),
       );
-      bag.slots = slotMax(h);
+      growSlots(bag, h);
       bag.recovered = false;
       delete bag.antitoxinUntil;
     } else {
@@ -67,15 +68,36 @@ export async function rest(
             (m.hp - before) +
             " ОЗ",
         );
-      if (entry?.recover) {
+      if (entry?.recover || entry?.circles?.length) {
+        const budget = Math.ceil(h.level / 2);
+        const circles: number[] = entry.circles?.length
+          ? entry.circles
+          : Array(Math.min(budget, slotMax(h) - bag.slots)).fill(1);
         requireOk(
-          h.classId === "wizard" && !bag.recovered && bag.slots < slotMax(h),
+          h.classId === "wizard" &&
+            !bag.recovered &&
+            Array.isArray(circles) &&
+            circles.length > 0 &&
+            circles.length <= budget,
           "Магическое восстановление недоступно",
         );
-        bag.slots = Math.min(slotMax(h), bag.slots + Math.ceil(h.level / 2));
+        let cost = 0;
+        for (const n of circles) {
+          cost += n;
+          requireOk(
+            Number.isInteger(n) &&
+              n >= 1 &&
+              n <= 5 &&
+              cost <= budget &&
+              charges(bag, n) < limits(h)[n - 1],
+            "Проверьте круги и стоимость восстановления",
+          );
+          setCharges(bag, n, charges(bag, n) + 1);
+        }
         bag.recovered = true;
       }
     }
+    delete bag.surgeUsed;
     bag.windUsed = false;
     await q("UPDATE vitality SET hp=$1,bag=$2 WHERE room=$3 AND hero=$4", [
       m.hp,

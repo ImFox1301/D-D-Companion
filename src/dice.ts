@@ -16,7 +16,7 @@ export function dice(raw: unknown) {
         count = Number(n || 1);
       return { count, sides: Number(d), label: count + "к" + d };
     });
-  if (groups.length > 10 || groups.reduce((a, g) => a + g.count, 0) > 100)
+  if (groups.length > 11 || groups.reduce((a, g) => a + g.count, 0) > 100)
     return null;
   const expression = groups.map((g) => g.label).join("+");
   return {

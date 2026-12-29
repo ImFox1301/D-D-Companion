@@ -1,8 +1,53 @@
+import { charges, limits, roman } from "./progression";
+import type { Member } from "./rooms";
+function Recovery({
+  m,
+  select,
+}: {
+  m: Member;
+  select?: (v: number[]) => void;
+}) {
+  const { character: h, bag } = m;
+  const budget = Math.ceil(h.level / 2);
+  const missing = limits(h)
+    .slice(0, 5)
+    .flatMap((max, i) =>
+      Array<number>(Math.max(0, max - charges(bag, i + 1))).fill(i + 1),
+    );
+  const [chosen, mark] = useState<number[]>([]);
+  const cost = chosen.reduce((n, i) => n + missing[i], 0);
+  if (h.classId !== "wizard" || bag.recovered || !missing.length) return null;
+  return (
+    <fieldset>
+      <legend>
+        Магическое восстановление · {cost} / {budget}
+      </legend>
+      {missing.map((n, i) => (
+        <label className="pack-check" key={i}>
+          <input
+            name={"circle" + h.id}
+            type="checkbox"
+            value={n}
+            disabled={!chosen.includes(i) && n + cost > budget}
+            onChange={(e) => {
+              const next = e.target.checked
+                ? [...chosen, i]
+                : chosen.filter((k) => k !== i);
+              mark(next);
+              select?.(next.map((k) => missing[k]));
+            }}
+          />
+          {roman[n]} круг
+        </label>
+      ))}
+    </fieldset>
+  );
+}
 import { api } from "./api";
 import { useState } from "react";
 import { Moon } from "lucide-react";
 import { classes, mod, signed } from "./rules";
-import { slotMax } from "./equipment";
+
 import { type Room, fullName } from "./rooms";
 export function Rest({
   room,
@@ -23,7 +68,7 @@ export function Rest({
   const mine = room.members.find((m) => m.userId === uid && m.active);
   const vote = room.restVote;
   const [count, dice] = useState(0),
-    [recover, recovery] = useState(false),
+    [circles, recovery] = useState<number[]>([]),
     [error, fail] = useState("");
   const available =
     mine && mine.hp && !mine.dead && mine.hp < mine.character.hp
@@ -36,7 +81,7 @@ export function Rest({
       day: room.day,
       rests: room.rests,
       count,
-      recover,
+      circles,
     });
   }
   return (
@@ -74,18 +119,7 @@ export function Rest({
                   </select>
                 </label>
               )}
-              {mine.character.classId === "wizard" &&
-                !mine.bag.recovered &&
-                mine.bag.slots < slotMax(mine.character) && (
-                  <label className="pack-check">
-                    <input
-                      type="checkbox"
-                      checked={recover}
-                      onChange={(e) => recovery(e.target.checked)}
-                    />
-                    Магическое восстановление
-                  </label>
-                )}
+              <Recovery m={mine} select={recovery} />
               <p>
                 При единогласном решении сервер бросит выбранные кости и
                 проведёт отдых.
@@ -131,7 +165,7 @@ export function Rest({
                     h.id,
                     {
                       rolls: data.getAll(h.id).filter(Boolean).map(Number),
-                      recover: data.has("recover" + h.id),
+                      circles: data.getAll("circle" + h.id).map(Number),
                     },
                   ]),
                 ),
@@ -150,7 +184,7 @@ export function Rest({
                   Не менее часа. Введите только потраченные кости хитов без
                   бонуса.
                 </p>
-                {eligible.map(({ character: h, bag, hp }) => (
+                {eligible.map(({ character: h, bag, hp }, index) => (
                   <div key={h.id}>
                     <b>
                       {fullName(h)} · {hp}/{h.hp} ОЗ
@@ -198,14 +232,7 @@ export function Rest({
                           </label>
                         ),
                       )}
-                    {h.classId === "wizard" &&
-                      !bag.recovered &&
-                      bag.slots < slotMax(h) && (
-                        <label className="pack-check">
-                          <input type="checkbox" name={"recover" + h.id} />
-                          Магическое восстановление
-                        </label>
-                      )}
+                    <Recovery m={eligible[index]} />
                   </div>
                 ))}
               </>

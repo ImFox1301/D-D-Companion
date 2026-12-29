@@ -1,3 +1,6 @@
+import { learned, limits } from "./progression";
+import { mastery } from "./skills";
+import { arcane, divine, domain } from "./spellList";
 import type { Character } from "./rules";
 import { mod, signed } from "./rules";
 import type { Bag } from "./equipment";
@@ -53,7 +56,7 @@ const wizard: Spell[] = [
     level: 1,
     stat: 3,
     formula: "3к4+3",
-    desc: "Три дротика по одной цели · 120 фт. При разделении целей примените вручную.",
+    desc: "120 фт. Каждый дротик наносит 1к4 + 1 силового урона. Можно выбрать разные цели. +1 дротик за каждый круг выше первого.",
   },
   {
     id: "chromatic",
@@ -70,7 +73,7 @@ const wizard: Spell[] = [
     kind: "manual",
     level: 1,
     stat: 3,
-    desc: "5к8 ОЗ существ от меньшего к большему. Область радиусом 20 фт.",
+    desc: "90 фт. Отметьте всех в радиусе 20 фт., включая союзников. 5к8 ОЗ + 2к8 за каждый круг выше первого. До 10 раундов, урона или пробуждения действием.",
   },
   {
     id: "armor",
@@ -176,14 +179,30 @@ const cleric: Spell[] = [
   },
 ];
 export function spellbook(h: Character, bag: Bag) {
+  const max = limits(h).length;
   const list =
-    h.classId === "wizard" ? wizard : h.classId === "cleric" ? cleric : [];
-  const options = list.filter((s) => s.level === 1);
+    h.classId === "wizard"
+      ? [...wizard, ...arcane]
+      : h.classId === "cleric"
+        ? [...cleric, ...divine]
+        : [];
+  const known = list
+    .filter((s) => s.level > 0 && s.level <= max)
+    .filter(
+      (s) =>
+        h.classId !== "wizard" ||
+        wizard.includes(s) ||
+        learned(h).includes(s.id),
+    );
+  const fixed = known.filter((s) => h.classId === "cleric" && domain.has(s.id));
+  const options = known.filter((s) => !fixed.includes(s));
   const count = Math.min(
     options.length,
     Math.max(1, h.level + mod(h.values[h.classId === "wizard" ? 3 : 4])),
   );
-  const prepared = bag.prepared ?? options.slice(0, count).map((s) => s.id);
+  const prepared =
+    bag.prepared?.filter((id) => options.some((s) => s.id === id)) ??
+    options.slice(0, count).map((s) => s.id);
   const elf =
     h.race === "elf"
       ? wizard.filter(
@@ -191,18 +210,36 @@ export function spellbook(h: Character, bag: Bag) {
         )
       : [];
   const racial = elf.find((s) => s.id === bag.elfSpell) ?? elf[0];
-  const spells = list.filter((s) =>
-    s.level ? prepared.includes(s.id) : s.id !== "hand",
-  );
+  const spells = [
+    ...list
+      .filter((s) => !s.level && s.id !== "hand")
+      .slice(0, 3 + Number(h.level >= 4) + Number(h.level >= 10)),
+    ...fixed,
+    ...options.filter((s) => prepared.includes(s.id)),
+  ];
   if (racial) spells.push(racial);
-  return { options, prepared, count, elf, racial, spells };
+  return { options, prepared, count, fixed, elf, racial, spells };
 }
-export function spellStats(s: Spell, h: Character) {
-  const m = mod(h.values[s.stat]);
-  return {
-    bonus: m + 2,
-    dc: 10 + m,
-    formula:
-      s.formula && s.kind === "heal" && m ? s.formula + signed(m) : s.formula,
-  };
+export function spellStats(s: Spell, h: Character, circle = s.level) {
+  const m = mod(h.values[s.stat]),
+    bonus = m + mastery(h.level);
+  let formula = s.formula;
+  if (formula && !s.level)
+    formula = formula.replace(
+      /^1к/,
+      1 +
+        Number(h.level >= 5) +
+        Number(h.level >= 11) +
+        Number(h.level >= 17) +
+        "к",
+    );
+  if (s.id === "sleep") formula = 5 + 2 * (circle - 1) + "к8";
+  if (s.id === "missile") formula = circle + 2 + "к4+" + (circle + 2);
+  if (s.id === "heal") formula = String(70 + 10 * (circle - 6) + circle + 2);
+  if (s.id === "cure") formula = circle + "к8" + signed(m + circle + 2);
+  if (s.id === "bolt") formula = circle + 3 + "к6";
+  if (s.id === "inflict") formula = circle + 2 + "к10";
+  if (s.id === "chromatic") formula = circle + 1 + "к8";
+  if (s.id === "disintegrate") formula = 10 + 3 * (circle - 6) + "к6+40";
+  return { bonus, dc: 8 + bonus, formula };
 }

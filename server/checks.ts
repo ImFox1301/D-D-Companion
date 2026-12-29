@@ -495,7 +495,15 @@ export async function checkService(
             1 + c.participants.filter((v) => v.total !== undefined).length;
           delete c.queued;
           p.rolls = best;
-          p.total = sum + p.modifier;
+          const roller = hero(p.id)!.character;
+          const reliable =
+            roller.classId === "rogue" &&
+            roller.level >= 11 &&
+            c.skill &&
+            !c.save &&
+            testBonus(roller, c).bonus > 0 &&
+            formula === "1к20";
+          p.total = (reliable ? Math.max(10, sum) : sum) + p.modifier;
           if (c.dc !== null) p.passed = p.total >= c.dc;
         } else if (op === "finish" && c.mode === "story") {
           check(

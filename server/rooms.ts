@@ -1,3 +1,4 @@
+import { xp, advance, growSlots } from "../src/progression.js";
 import { randomInt } from "node:crypto";
 import { slotMax } from "../src/equipment.js";
 import { classes } from "../src/rules.js";
@@ -82,6 +83,7 @@ export async function roomService(
       [id],
     );
     if (
+      command?.action === "progress" ||
       (command?.action === "check" &&
         ["rollSelf", "finish", "close", "cancel", "delete", "reset"].includes(
           command.op,
@@ -342,6 +344,69 @@ export async function roomService(
         id,
         fullName(character) + (busy ? " · доступ подтверждён" : " · в игре"),
       );
+    }
+    if (a === "progress") {
+      const player = master ? b.userId : uid;
+      check(typeof player === "string" && uuid.test(player));
+      const s = await seat(player);
+      check(
+        s?.state === "joined" && s.active && s.hero === b.heroId,
+        "Герой должен быть в игре",
+        409,
+      );
+      const h = await getHero(player, s.hero);
+      check(
+        b.level === h.level && b.xp === (h.xp ?? 0) && h.level < 20,
+        "Обновите карточку героя",
+        409,
+      );
+      if (b.op === "award" || b.op === "milestone") {
+        check(master, "Опыт выдаёт мастер", 403);
+        const amount = b.op === "milestone" ? xp[h.level] - b.xp : b.amount;
+        check(
+          Number.isSafeInteger(amount) && amount > 0 && amount <= 355000,
+          "Проверьте количество опыта",
+        );
+        h.xp = Math.min(355000, b.xp + amount);
+        await q("UPDATE characters SET data=$1 WHERE id=$2", [
+          JSON.stringify(h),
+          h.id,
+        ]);
+        await log(id, fullName(h) + " · +" + (h.xp - b.xp) + " опыта");
+      } else {
+        check(
+          !master && b.op === "level",
+          "Уровень повышает владелец героя",
+          403,
+        );
+        check(
+          !(
+            await q(
+              "SELECT 1 FROM battles WHERE data->>'phase'='active' AND data->'undo' ? $1 UNION ALL SELECT 1 FROM challenges WHERE data->>'phase'='active' AND data->'participants' @> $2::jsonb",
+              [h.id, JSON.stringify([{ id: h.id }])],
+            )
+          ).length,
+          "Завершите бой или проверку героя",
+          409,
+        );
+        const next = advance(h, b);
+        await q("UPDATE characters SET data=$1 WHERE id=$2", [
+          JSON.stringify(next),
+          h.id,
+        ]);
+        for (const v of await q(
+          "SELECT room,bag FROM vitality WHERE hero=$1 FOR UPDATE",
+          [h.id],
+        )) {
+          if (v.bag) growSlots(v.bag, next, h);
+          await q(
+            "UPDATE vitality SET hp=CASE WHEN hp>0 THEN hp+$1 ELSE hp END,bag=$2 WHERE hero=$3 AND room=$4",
+            [next.hp - h.hp, JSON.stringify(v.bag), h.id, v.room],
+          );
+        }
+        await log(id, fullName(h) + " · новый уровень " + next.level);
+      }
+      return room(uid, { action: "read", roomId: id });
     }
     if (a === "join") {
       check(!master && me?.state !== "revoked", "Вход недоступен", 403);
@@ -773,6 +838,7 @@ export async function roomService(
           "Проверьте число костей хитов",
         );
         vote.choices[m.character.id] = {
+          circles: Array.isArray(b.circles) ? b.circles.slice(0, 10) : [],
           count,
           recover:
             b.recover === true &&
@@ -806,6 +872,7 @@ export async function roomService(
             rolls: Array.from({ length: choice.count }, () =>
               randomInt(1, classes[h.classId as keyof typeof classes].die + 1),
             ),
+            circles: choice.circles,
             recover: choice.recover && m.bag.slots < slotMax(h),
           };
         }
