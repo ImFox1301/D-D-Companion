@@ -1,5 +1,5 @@
 import { validTraining } from "../src/skills.js";
-import { characterService } from "./characters.js";
+import { characterService, readPhysique } from "./characters.js";
 import { roomService } from "./rooms.js";
 import type { Server } from "socket.io";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -85,6 +85,7 @@ function choices(b: Choices, optional = false): Choices {
     "Проверьте владения класса и компетентность",
   );
   return {
+    physique: b.physique === undefined ? undefined : readPhysique(b.physique),
     training: b.training
       ? { skills: b.training.skills, expertise: b.training.expertise }
       : undefined,
@@ -327,7 +328,8 @@ export async function accounts(
     let draft: Draft | null = user.draft;
     const characters = (
       await q(
-        "SELECT data FROM characters WHERE owner=$1 ORDER BY created DESC",
+        "SELECT data FROM characters WHERE owner=$1 ORDER BY created DESC" +
+          (path === "character" ? " FOR UPDATE" : ""),
         [uid],
       )
     ).map((r) => r.data);

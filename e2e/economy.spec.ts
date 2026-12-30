@@ -87,6 +87,53 @@ async function capture(page: Page, name: string) {
   });
 }
 
+test("Вкладка экипировки показывает надетые вещи комнаты и сохраняет снятие щита", async ({
+  page: master,
+  browser,
+}) => {
+  const player = await browser.newPage();
+  try {
+    await register(master);
+    const { id: roomId } = await post<Room>(master, "rooms", {
+      action: "create",
+      name: "Крепость",
+      private: false,
+    });
+    // Compare the same idle pose before and after the shield is equipped.
+    await player.emulateMedia({ reducedMotion: "reduce" });
+    const { hero } = await join(player, roomId, "Эрик");
+    await player.goto("/#gear");
+    await player.locator(".card").click();
+    const board = player.locator(".equipmentBoard");
+    const model = board.locator(".gearFigure canvas");
+    await expect(model).toHaveAccessibleName(/Щит/);
+    const picture = () =>
+      model.evaluate((el) => (el as HTMLCanvasElement).toDataURL());
+    const before = await picture();
+    await board.locator('[data-loot="shield"]').click();
+    await button(player, "Снять").click();
+    await expect(model).not.toHaveAccessibleName(/Щит/);
+    await expect(board.locator(".gearTitle")).toContainText(
+      "КД " + (hero.ac - 2),
+    );
+    expect(await picture()).not.toBe(before);
+    await player.reload();
+    await expect(board.locator(".gearTitle")).toContainText(
+      "КД " + (hero.ac - 2),
+    );
+    await board.locator('[data-loot="shield"]').click();
+    await button(player, "Экипировать").click();
+    await expect(model).toHaveAccessibleName(/Щит/);
+    await expect.poll(picture).toBe(before);
+    await openInventory(player, roomId);
+    await expect(
+      player.locator(".loadout .gearFigure canvas"),
+    ).toHaveAccessibleName(/Щит/);
+  } finally {
+    await player.close();
+  }
+});
+
 test("Мастер подключает авторский набор к комнате и выдаёт новое оружие", async ({
   page: master,
   browser,
@@ -557,8 +604,11 @@ test("Зелье восстанавливает здоровье, а сняти�
     await button(master, "Подтвердить лечение").click();
     await expect(healing(player)).toContainText("2");
     await expect(healing(master)).toContainText("2");
+    const model = player.locator(".loadout .gearFigure canvas");
+    await expect(model).toHaveAccessibleName(/Щит/);
     await player.locator('[data-item="shield"]').click();
     await button(player, "Снять").click();
+    await expect(model).not.toHaveAccessibleName(/Щит/);
     await expect(player.locator("dialog.itemDialog")).toHaveCount(0);
     await player.locator('[data-item="shield"]').click();
     await expect(button(player, "Экипировать")).toBeVisible();
@@ -569,6 +619,7 @@ test("Зелье восстанавливает здоровье, а сняти�
     const member = button(master, /Эрик Северный/);
     await expect(member.locator(".ac")).toHaveText(String(hero.ac - 2));
     await button(player, "Экипировать").click();
+    await expect(model).toHaveAccessibleName(/Щит/);
     await expect(member.locator(".ac")).toHaveText(String(hero.ac));
   } finally {
     await player.close();

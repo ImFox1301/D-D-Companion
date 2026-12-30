@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { Camera, Trash2 } from "lucide-react";
+import { Camera, Trash2, Palette, Shirt } from "lucide-react";
+import { PortraitStudio } from "./studioEntry";
 import type { Character } from "./rules";
 import { fullName } from "./rooms";
 import { Portrait } from "./Sheet";
@@ -39,6 +40,43 @@ async function crop(file: File) {
   } finally {
     URL.revokeObjectURL(src);
   }
+}
+export function AvatarButton({
+  hero,
+  update,
+  disabled,
+  label = "Пиксельный портрет",
+  startBody = false,
+}: {
+  hero: Character;
+  update: (p: Profile) => void;
+  disabled?: boolean;
+  label?: string;
+  startBody?: boolean;
+}) {
+  const [editing, edit] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="pixelOpen"
+        disabled={disabled}
+        onClick={() => edit(true)}
+      >
+        {startBody ? <Shirt /> : <Palette />}
+        {label}
+      </button>
+      {editing && (
+        <PortraitStudio
+          key={hero.id}
+          hero={hero}
+          startBody={startBody}
+          update={update}
+          close={() => edit(false)}
+        />
+      )}
+    </>
+  );
 }
 export function CharacterActions({
   hero,
@@ -113,6 +151,25 @@ export function CharacterActions({
           }}
         />
         <div>
+          {!preview && (
+            <AvatarButton
+              hero={hero}
+              disabled={busy}
+              update={update}
+              startBody
+              label="Изменить комплекцию"
+            />
+          )}
+          {!preview && (
+            <AvatarButton
+              hero={hero}
+              disabled={busy}
+              update={(p) => {
+                fail("");
+                update(p);
+              }}
+            />
+          )}
           <button disabled={busy} onClick={() => input.current?.click()}>
             <Camera />
             Изменить фото

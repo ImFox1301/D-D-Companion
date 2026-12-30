@@ -1,6 +1,7 @@
 import { ItemSearch, Options, matches } from "./Catalog";
 import { MonsterEditor, createMonster } from "./MonsterEditor";
 import { dice } from "./dice";
+import { rarities, isRarity, rarity } from "./rarity";
 import { ArtPicker } from "./ItemArt";
 import { useRef, useState } from "react";
 import {
@@ -320,6 +321,22 @@ export function Packs({ packs, update }: Props) {
                   required
                   onChange={(e) => change({ name: e.target.value })}
                 />
+              </label>
+              <label>
+                Редкость предмета
+                <select
+                  name="rarity"
+                  value={rarity(item)}
+                  onChange={({ target: { value } }) => {
+                    if (isRarity(value)) change({ rarity: value });
+                  }}
+                >
+                  {Object.entries(rarities).map(([key, name]) => (
+                    <option key={key} value={key}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
               </label>
               <ArtPicker key={item.id} item={item} change={change} />
               {item.kind === "weapon" && (
