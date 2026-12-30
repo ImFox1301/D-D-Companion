@@ -1,9 +1,15 @@
 import { xp } from "./progression";
+import {
+  EquipmentBoard,
+  heroState,
+  CatalogEquipment,
+  CharacterTabs,
+} from "./EquipmentBoard";
 import { Progress } from "./Progress";
 import { locationKey } from "./rooms";
 import { Places } from "./Places";
 import { LegacyTraining } from "./Training";
-import { CharacterActions } from "./CharacterActions";
+import { AvatarButton, CharacterActions } from "./CharacterActions";
 import { BattleClock, useOutcomes } from "./OutcomeEffect";
 import { Rest } from "./Rest";
 import { LootToast } from "./LootToast";
@@ -12,7 +18,8 @@ import { Backpack } from "lucide-react";
 import { DiceFields, sums } from "./DiceFields";
 import { dice } from "./dice";
 import { Checks, History } from "./ChecksPanel";
-import { Packs } from "./Packs";
+import { deferred } from "./deferred";
+const Packs = deferred(() => import("./Packs").then((m) => m.Packs));
 import type { Pack } from "./equipment";
 import { Inventory, Exchanges } from "./Inventory";
 import { useState, useEffect, useRef } from "react";
@@ -44,6 +51,15 @@ import { api } from "./api";
 import { Effect } from "./Effect";
 import { Portrait, Summary } from "./Sheet";
 import "./rooms.css";
+const TablePlay = deferred(() =>
+  import("./TablePlay").then((m) => m.TablePlay),
+);
+const Adventure = deferred(() =>
+  import("./Adventure").then((m) => m.Adventure),
+);
+const DeskTools = deferred(() =>
+  import("./DeskTools").then((m) => m.DeskTools),
+);
 
 const captions = {
   master: "Мастер",
@@ -152,8 +168,14 @@ export function Rooms({
   const { characters, user } = profile;
   const [initial] = useState(location.hash);
   const fromInvite = initial.startsWith("#room=");
+  const equipment = initial.startsWith("#equipment=");
+  const [equippedMember, viewEquipment] = useState("");
   const [selected, select] = useState(
-    initial.startsWith("#catalog=") ? initial.slice(9) : "",
+    equipment
+      ? initial.slice(11)
+      : initial.startsWith("#catalog=")
+        ? initial.slice(9)
+        : "",
   );
   const [room, set] = useState<Room>(),
     [rooms, list] = useState<Listing[]>();
@@ -174,6 +196,10 @@ export function Rooms({
     mounted = useRef(true);
   const seq = useRef(0),
     current = useRef(fromInvite ? initial.slice(6) : "");
+  const panel = useRef("");
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [lastRead, markRead] = useState("");
+  const [npcTab, openNpcs] = useState(false);
   const chosen = characters.find((h) => h.id === selected);
   const gm = initial === "#master" || initial === "#rooms";
   const [packs, loadPacks] = useState<Pack[]>([]);
@@ -226,6 +252,7 @@ export function Rooms({
       const result = await api<Room>("rooms", {
         roomId: current.current,
         action: "read",
+        panel: panel.current,
       });
       if (n !== seq.current || !mounted.current) return;
       clearNetworkError();
@@ -256,6 +283,7 @@ export function Rooms({
       const result = await api<Room>("rooms", {
         action,
         roomId: current.current,
+        panel: panel.current,
         ...params,
       });
       if (!mounted.current) return;
@@ -277,6 +305,11 @@ export function Rooms({
         update(await api<Room>("rooms", { action: "join", roomId: result.id }));
       }
       after?.();
+      if (
+        (panel.current === "journal" && !result.journal) ||
+        (panel.current === "tools" && !result.desk?.messages)
+      )
+        needsRefresh.current = true;
     } catch (e) {
       report(e);
     } finally {
@@ -412,8 +445,32 @@ export function Rooms({
   const member = room?.members.find((m) => m.userId === focus);
   const focusedBag = master && member && bagFor === member.character.id;
   const mine = room?.members.find((m) => m.userId === user.id);
+  const mailKey = "md:seen:" + user.id + ":" + room?.id;
+  const latest = room?.desk?.latest;
+  useEffect(() => {
+    if (!latest) return;
+    try {
+      if (page === "tools" && room?.desk?.messages) {
+        markRead(latest);
+        localStorage.setItem(mailKey, latest);
+      } else markRead(localStorage.getItem(mailKey) ?? "");
+    } catch {
+      /* Private mode may block browser storage. */
+    }
+  }, [latest, page, mailKey, room?.desk?.messages]);
   const other = characters.filter((h) => h.id !== mine?.character.id);
   function changeTab(p: string) {
+    if (
+      ["journal", "tools", "npcs", "table"].includes(p) &&
+      window.innerWidth < 760
+    )
+      requestAnimationFrame(() =>
+        tabsRef.current?.scrollIntoView({ block: "start" }),
+      );
+    openNpcs(p === "npcs");
+    if (p === "npcs") p = "journal";
+    panel.current = p === "journal" || p === "tools" ? p : "";
+    if (panel.current) void refresh();
     show(p);
     openBag("");
     inspect("");
@@ -434,12 +491,27 @@ export function Rooms({
           key={m.character.id}
           className="hero"
           onClick={() => {
+            viewEquipment("");
             inspect(m.userId);
             mode(0);
           }}
         >
           <Effect hp={m.hp} />
-          <Portrait race={m.character.race} photo={m.character.photo} />
+          <span
+            className={
+              "partyFace" +
+              (m.dead || !m.hp
+                ? " fallen"
+                : m.hp * 2 <= m.character.hp
+                  ? " wounded"
+                  : "") +
+              (room.desk?.conditions?.[m.character.id]?.includes("Отравлен")
+                ? " poisoned"
+                : "")
+            }
+          >
+            <Portrait race={m.character.race} photo={m.character.photo} />
+          </span>
           <span className="name">
             {fullName(m.character)}
             <small>
@@ -447,6 +519,9 @@ export function Rooms({
               <span className={m.active ? "on" : ""}>
                 {m.dead ? "Погиб" : m.active ? "В игре" : "Неактивен"}
               </span>
+              {room.desk?.conditions?.[m.character.id]?.map(
+                (label) => " · " + label,
+              )}
             </small>
           </span>
           <span
@@ -650,18 +725,35 @@ export function Rooms({
                 <h1>{fullName(chosen)}</h1>
               </div>
               <section>
-                <CharacterActions hero={chosen} update={updateProfile} />
-                <h2>Лист персонажа</h2>
-                {!chosen.training && (
-                  <LegacyTraining
+                <CharacterTabs
+                  equipment={equipment}
+                  change={(on) =>
+                    (location.hash =
+                      (on ? "equipment=" : "catalog=") + chosen.id)
+                  }
+                />
+                {equipment ? (
+                  <CatalogEquipment
                     key={chosen.id}
                     hero={chosen}
+                    rooms={rooms}
+                    uid={user.id}
                     update={updateProfile}
                   />
+                ) : (
+                  <>
+                    <CharacterActions hero={chosen} update={updateProfile} />
+                    <h2>Лист персонажа</h2>
+                    {!chosen.training && (
+                      <LegacyTraining
+                        key={chosen.id}
+                        hero={chosen}
+                        update={updateProfile}
+                      />
+                    )}
+                    <Summary hero={chosen} />
+                  </>
                 )}
-                <Summary hero={chosen} />
-                <h3>Стартовое снаряжение</h3>
-                <p>{chosen.items.join(", ")}</p>
                 <button onClick={() => (location.hash = "home")}>
                   <ArrowLeft />К персонажам
                 </button>
@@ -743,21 +835,22 @@ export function Rooms({
               </section>
             ) : (
               <>
-                <div className="row subtabs">
+                <div
+                  className="row subtabs"
+                  ref={tabsRef}
+                  role="group"
+                  aria-label="Разделы комнаты"
+                >
                   {[
-                    "Обзор",
-                    "Участники",
-                    "Инвентарь",
-                    "События",
-                    "История событий",
-                  ].map((label, i) => {
-                    const key = [
-                      "overview",
-                      "party",
-                      "inventory",
-                      "checks",
-                      "log",
-                    ][i];
+                    ["overview", "Обзор"],
+                    ...(master ? [] : [["table", "За столом"]]),
+                    ["party", "Участники"],
+                    ["inventory", "Инвентарь"],
+                    ["checks", "События"],
+                    ["journal", "Журнал"],
+                    ["tools", master ? "Инструменты" : "Связь"],
+                    ["log", "История событий"],
+                  ].map(([key, label]) => {
                     return (
                       <button
                         key={key}
@@ -765,10 +858,15 @@ export function Rooms({
                         onClick={() => changeTab(key)}
                       >
                         {label}
+                        {key === "tools" && latest && latest !== lastRead && (
+                          <span className="mailDot" aria-hidden="true" />
+                        )}
                       </button>
                     );
                   })}
                   {!master &&
+                    (room.status === "inactive" ||
+                      !["table", "tools", "journal"].includes(page)) &&
                     (room.status === "inactive" ? (
                       <button className="primary" onClick={() => send("join")}>
                         Вернуться в игру
@@ -780,6 +878,22 @@ export function Rooms({
                       </button>
                     ))}
                 </div>
+                {page !== "tools" &&
+                  ((!master && latest && latest !== lastRead) ||
+                    (!master &&
+                      room.desk?.poll &&
+                      !room.desk.poll.closed &&
+                      room.desk.poll.mine === undefined)) && (
+                    <button
+                      className="activeChallenge"
+                      onClick={() => changeTab("tools")}
+                    >
+                      {latest && latest !== lastRead
+                        ? "Новое сообщение от мастера"
+                        : "Голосование · " + room.desk?.poll?.question}
+                      <ChevronRight />
+                    </button>
+                  )}
                 {room.potions.map((p) => {
                   const item = room.catalog.find((i) => i.id === p.item)!;
                   const label = (id: string) => {
@@ -903,6 +1017,7 @@ export function Rooms({
                   )}
                 <LootToast room={room} uid={user.id} />
                 {page !== "checks" &&
+                  page !== "table" &&
                   room.battles
                     .filter((b) => b.phase === "active" || b.announced)
                     .map((b) => (
@@ -959,7 +1074,28 @@ export function Rooms({
                         <ChevronRight />
                       </button>
                     ))}
-                {page === "checks" ? (
+                {page === "table" ? (
+                  <TablePlay
+                    room={room}
+                    uid={user.id}
+                    go={changeTab}
+                    send={send}
+                  />
+                ) : page === "journal" ? (
+                  room.journal ? (
+                    <Adventure
+                      room={room}
+                      uid={user.id}
+                      go={changeTab}
+                      send={send}
+                      initialTab={npcTab ? "npcs" : undefined}
+                    />
+                  ) : (
+                    <p role="status">Загружаем журнал…</p>
+                  )
+                ) : page === "tools" ? (
+                  <DeskTools room={room} go={changeTab} send={send} />
+                ) : page === "checks" ? (
                   <Checks room={room} uid={user.id} send={send} />
                 ) : focusedBag ? (
                   <>
@@ -1018,158 +1154,207 @@ export function Rooms({
                           />
                           <h2>{fullName(member.character)}</h2>
                           <p>{describe(member.character)}</p>
-                          {(master || member.userId === user.id) && (
-                            <Progress
-                              key={member.character.id + member.character.level}
-                              m={member}
-                              master={master}
-                              send={send}
+                          <CharacterTabs
+                            equipment={equippedMember === member.character.id}
+                            change={(on) =>
+                              viewEquipment(on ? member.character.id : "")
+                            }
+                          />
+                          {equippedMember === member.character.id ? (
+                            <EquipmentBoard
+                              key={member.character.id}
+                              hero={member.character}
+                              state={heroState(member, room)}
+                              bag={member.bag}
+                              catalog={room.catalog}
+                              busy={busy}
+                              equip={
+                                member.userId === user.id
+                                  ? (item, worn) =>
+                                      void send("economy", {
+                                        id: crypto.randomUUID(),
+                                        actorId: member.character.id,
+                                        op: worn ? "unequip" : "equip",
+                                        item: item.id,
+                                      })
+                                  : undefined
+                              }
                             />
-                          )}
-                          {master && (
+                          ) : (
                             <>
-                              <div className="row">
-                                {(page === "party" || page === "overview") && (
-                                  <button
-                                    onClick={() => openBag(member.character.id)}
-                                  >
-                                    <Backpack />
-                                    Инвентарь
-                                  </button>
-                                )}
-                                {[-1, 1].map((n) => (
-                                  <button
-                                    key={n}
-                                    onClick={() => {
-                                      mode(n);
-                                      toggle(false);
-                                      formulaSet("");
-                                      command.current = crypto.randomUUID();
-                                    }}
-                                  >
-                                    {n < 0 ? (
-                                      <>
-                                        <Swords />
-                                        Нанести урон
-                                      </>
-                                    ) : (
-                                      <>
-                                        <HeartPulse />
-                                        Лечение
-                                      </>
-                                    )}
-                                  </button>
-                                ))}
-                              </div>
-                              {sign !== 0 && (
-                                <form
-                                  key={sign}
-                                  onSubmit={(e) => {
-                                    e.preventDefault();
-                                    void send(
-                                      "hp",
-                                      {
-                                        id: command.current,
-                                        userId: member.userId,
-                                        characterId: member.character.id,
-                                        ...(manual
-                                          ? {
-                                              formula,
-                                              sign,
-                                              rolls: sums(e.currentTarget),
-                                            }
-                                          : {
-                                              delta:
-                                                sign *
-                                                Number(
-                                                  new FormData(
-                                                    e.currentTarget,
-                                                  ).get("amount"),
-                                                ),
-                                            }),
-                                      },
-                                      () => mode(0),
-                                    );
+                              {member.userId === user.id && (
+                                <AvatarButton
+                                  key={member.character.id}
+                                  hero={member.character}
+                                  label="Изменить аватарку"
+                                  update={(p) => {
+                                    updateProfile(p);
+                                    void refresh();
                                   }}
-                                >
-                                  <label className="pack-check">
-                                    <input
-                                      type="checkbox"
-                                      checked={manual}
-                                      onChange={(e) => {
-                                        toggle(e.target.checked);
-                                        command.current = crypto.randomUUID();
-                                      }}
-                                    />
-                                    По формуле
-                                  </label>
-                                  {manual ? (
-                                    <div
-                                      onChange={() =>
-                                        (command.current = crypto.randomUUID())
-                                      }
-                                    >
-                                      <label>
-                                        Формула
-                                        <input
-                                          list="weapons"
-                                          required
-                                          placeholder="2к6+1к4+4"
-                                          value={formula}
-                                          onChange={(e) =>
-                                            formulaSet(e.target.value)
-                                          }
-                                        />
-                                      </label>
-                                      <datalist id="weapons">
-                                        {room.catalog
-                                          .filter((i) => i.damage)
-                                          .map((i) => (
-                                            <option key={i.id} value={i.damage}>
-                                              {i.name}
-                                            </option>
-                                          ))}
-                                      </datalist>
-                                      <DiceFields
-                                        formula={formula}
-                                        key={formula}
-                                      />
-                                    </div>
-                                  ) : (
-                                    <label>
-                                      {sign < 0 ? "Урон" : "Лечение"}
-                                      <input
-                                        name="amount"
-                                        type="number"
-                                        min={1}
-                                        max={999}
-                                        required
-                                        autoFocus
-                                        inputMode="numeric"
-                                        onChange={() =>
-                                          (command.current =
-                                            crypto.randomUUID())
-                                        }
-                                      />
-                                    </label>
-                                  )}
-                                  <button
-                                    className="primary"
-                                    disabled={
-                                      !online || (manual && !dice(formula))
-                                    }
-                                  >
-                                    Применить
-                                  </button>
-                                </form>
+                                />
                               )}
+                              {(master || member.userId === user.id) && (
+                                <Progress
+                                  key={
+                                    member.character.id + member.character.level
+                                  }
+                                  m={member}
+                                  master={master}
+                                  send={send}
+                                />
+                              )}
+                              {master && (
+                                <>
+                                  <div className="row">
+                                    {(page === "party" ||
+                                      page === "overview") && (
+                                      <button
+                                        onClick={() =>
+                                          openBag(member.character.id)
+                                        }
+                                      >
+                                        <Backpack />
+                                        Инвентарь
+                                      </button>
+                                    )}
+                                    {[-1, 1].map((n) => (
+                                      <button
+                                        key={n}
+                                        onClick={() => {
+                                          mode(n);
+                                          toggle(false);
+                                          formulaSet("");
+                                          command.current = crypto.randomUUID();
+                                        }}
+                                      >
+                                        {n < 0 ? (
+                                          <>
+                                            <Swords />
+                                            Нанести урон
+                                          </>
+                                        ) : (
+                                          <>
+                                            <HeartPulse />
+                                            Лечение
+                                          </>
+                                        )}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  {sign !== 0 && (
+                                    <form
+                                      key={sign}
+                                      onSubmit={(e) => {
+                                        e.preventDefault();
+                                        void send(
+                                          "hp",
+                                          {
+                                            id: command.current,
+                                            userId: member.userId,
+                                            characterId: member.character.id,
+                                            ...(manual
+                                              ? {
+                                                  formula,
+                                                  sign,
+                                                  rolls: sums(e.currentTarget),
+                                                }
+                                              : {
+                                                  delta:
+                                                    sign *
+                                                    Number(
+                                                      new FormData(
+                                                        e.currentTarget,
+                                                      ).get("amount"),
+                                                    ),
+                                                }),
+                                          },
+                                          () => mode(0),
+                                        );
+                                      }}
+                                    >
+                                      <label className="pack-check">
+                                        <input
+                                          type="checkbox"
+                                          checked={manual}
+                                          onChange={(e) => {
+                                            toggle(e.target.checked);
+                                            command.current =
+                                              crypto.randomUUID();
+                                          }}
+                                        />
+                                        По формуле
+                                      </label>
+                                      {manual ? (
+                                        <div
+                                          onChange={() =>
+                                            (command.current =
+                                              crypto.randomUUID())
+                                          }
+                                        >
+                                          <label>
+                                            Формула
+                                            <input
+                                              list="weapons"
+                                              required
+                                              placeholder="2к6+1к4+4"
+                                              value={formula}
+                                              onChange={(e) =>
+                                                formulaSet(e.target.value)
+                                              }
+                                            />
+                                          </label>
+                                          <datalist id="weapons">
+                                            {room.catalog
+                                              .filter((i) => i.damage)
+                                              .map((i) => (
+                                                <option
+                                                  key={i.id}
+                                                  value={i.damage}
+                                                >
+                                                  {i.name}
+                                                </option>
+                                              ))}
+                                          </datalist>
+                                          <DiceFields
+                                            formula={formula}
+                                            key={formula}
+                                          />
+                                        </div>
+                                      ) : (
+                                        <label>
+                                          {sign < 0 ? "Урон" : "Лечение"}
+                                          <input
+                                            name="amount"
+                                            type="number"
+                                            min={1}
+                                            max={999}
+                                            required
+                                            autoFocus
+                                            inputMode="numeric"
+                                            onChange={() =>
+                                              (command.current =
+                                                crypto.randomUUID())
+                                            }
+                                          />
+                                        </label>
+                                      )}
+                                      <button
+                                        className="primary"
+                                        disabled={
+                                          !online || (manual && !dice(formula))
+                                        }
+                                      >
+                                        Применить
+                                      </button>
+                                    </form>
+                                  )}
+                                </>
+                              )}
+                              <Summary
+                                hero={{ ...member.character, hp: member.hp }}
+                              />
                             </>
                           )}
-                          <Summary
-                            hero={{ ...member.character, hp: member.hp }}
-                          />
-                          <h3>Снаряжение</h3>
-                          <p>{member.character.items.join(", ")}</p>
                           {master && (
                             <button
                               className="danger"

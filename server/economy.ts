@@ -3,6 +3,7 @@ import { originals } from "./inheritance.js";
 import { customMonster, validIcon } from "./custom.js";
 import { spellbook } from "../src/magic.js";
 import { dice } from "../src/dice.js";
+import { isRarity } from "../src/rarity.js";
 import { randomUUID } from "node:crypto";
 import type { Query } from "./accounts.js";
 import {
@@ -44,6 +45,10 @@ export function custom(i: Item, source: string): Item {
     kind: i.kind,
     usable: i.kind === "supply" && i.usable === true,
   };
+  if (i.rarity !== undefined) {
+    ensure(isRarity(i.rarity), "Проверьте редкость предмета");
+    item.rarity = i.rarity;
+  }
   if (i.icon) {
     ensure(validIcon(i.icon), "Некорректная иконка");
     item.icon = i.icon;
@@ -465,8 +470,13 @@ export async function economyService(
           (reason ? " · " + reason : "");
       } else {
         const actor = find(uid);
+        const dressing =
+          (op === "equip" || op === "unequip") &&
+          cmd.actorId === actor.character.id;
         ensure(
-          actor.active && (!cmd.actorId || cmd.actorId === actor.character.id),
+          dressing ||
+            (actor.active &&
+              (!cmd.actorId || cmd.actorId === actor.character.id)),
           "Войдите в игру текущим героем",
           403,
         );
@@ -637,6 +647,7 @@ export async function economyService(
               ensure(healed > 0, "Здоровье уже полное");
               target.hp += healed;
               message += " · +" + healed + " ОЗ";
+              if (target.hp === healed) message += " · снова в сознании";
             } else if (item === "arcane") {
               ensure(
                 target.bag.slots < slotMax(target.character),

@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useState, useRef, useLayoutEffect } from "react";
+import { paintItem } from "./itemSprites";
+import { base } from "./equipment";
 import {
   FlaskConical,
   Shirt,
@@ -35,7 +37,38 @@ const symbols = {
   book: BookOpen,
   wand: WandSparkles,
 };
-type Art = { kind: Item["kind"] | "monster"; icon?: string; shield?: boolean };
+type Art = {
+  id?: string;
+  kind: Item["kind"] | "monster";
+  icon?: string;
+  shield?: boolean;
+};
+const builtIn = new Set(base.map((i) => i.id));
+const examples = {
+  weapon: "longsword",
+  armor: "plate",
+  supply: "explorer",
+  potion: "healing",
+};
+function ItemSprite({ id }: { id: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const ctx = canvas.current!.getContext("2d")!;
+    ctx.clearRect(0, 0, 24, 24);
+    ctx.save();
+    paintItem(ctx, id);
+    ctx.restore();
+  }, [id]);
+  return (
+    <canvas
+      aria-hidden="true"
+      ref={canvas}
+      width={24}
+      height={24}
+      data-sprite={id}
+    />
+  );
+}
 export function Icon({ item }: { item: Art }) {
   const Symbol =
     symbols[item.icon as keyof typeof symbols] ??
@@ -48,6 +81,16 @@ export function Icon({ item }: { item: Art }) {
     <span className={"itemIcon " + item.kind}>
       {item.icon?.startsWith("data:image/") ? (
         <img src={item.icon} alt="" />
+      ) : !item.icon && item.kind !== "monster" ? (
+        <ItemSprite
+          id={
+            item.id && builtIn.has(item.id)
+              ? item.id
+              : item.shield
+                ? "shield"
+                : examples[item.kind]
+          }
+        />
       ) : (
         <Symbol />
       )}
