@@ -471,6 +471,7 @@ dialog.pxModal {
 @media (min-width: 761px) {
   .pxWorkspace {
     height: min(530px, calc(96dvh - 100px));
+    grid-template-rows: minmax(0, 1fr);
   }
   .pxFrame {
     max-width: calc(96dvh - 305px);
